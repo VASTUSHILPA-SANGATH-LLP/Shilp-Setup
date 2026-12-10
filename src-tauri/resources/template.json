@@ -1,0 +1,298 @@
+[
+  {
+    "name": "01_PLN",
+    "children": [
+      {
+        "name": "01_Archive",
+        "children": []
+      }
+    ]
+  },
+  {
+    "name": "02_Documentation",
+    "children": [
+      {
+        "name": "01_Concept",
+        "children": []
+      },
+      {
+        "name": "02_Preliminary_Design",
+        "children": []
+      },
+      {
+        "name": "03_Tender",
+        "children": []
+      },
+      {
+        "name": "04_GFC",
+        "children": []
+      }
+    ]
+  },
+  {
+    "name": "03_Correspondence",
+    "children": [
+      {
+        "name": "01_Minutes_Of_Meeting",
+        "children": []
+      },
+      {
+        "name": "02_In",
+        "children": [
+          {
+            "name": "01_Acoustics",
+            "children": []
+          },
+          {
+            "name": "02_Client",
+            "children": []
+          },
+          {
+            "name": "03_Interior",
+            "children": []
+          },
+          {
+            "name": "04_Kitchen",
+            "children": []
+          },
+          {
+            "name": "05_Landscape",
+            "children": []
+          },
+          {
+            "name": "06_Lighting",
+            "children": []
+          },
+          {
+            "name": "07_MEPF",
+            "children": []
+          },
+          {
+            "name": "08_Structure",
+            "children": []
+          },
+          {
+            "name": "09_Vendors",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "03_Out",
+        "children": [
+          {
+            "name": "01_Acoustics",
+            "children": []
+          },
+          {
+            "name": "02_Client",
+            "children": []
+          },
+          {
+            "name": "03_Interior",
+            "children": []
+          },
+          {
+            "name": "04_Kitchen",
+            "children": []
+          },
+          {
+            "name": "05_Landscape",
+            "children": []
+          },
+          {
+            "name": "06_Lighting",
+            "children": []
+          },
+          {
+            "name": "07_MEPF",
+            "children": []
+          },
+          {
+            "name": "08_Structure",
+            "children": []
+          },
+          {
+            "name": "09_Vendors",
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "04_Site",
+    "children": [
+      {
+        "name": "01_Site_Photos",
+        "children": []
+      },
+      {
+        "name": "02_Site_Reports",
+        "children": []
+      },
+      {
+        "name": "03_Site_Surveys",
+        "children": []
+      },
+      {
+        "name": "04_Snag_Lists",
+        "children": []
+      }
+    ]
+  },
+  {
+    "name": "05_Other",
+    "children": [
+      {
+        "name": "01_3D_Printing",
+        "children": []
+      },
+      {
+        "name": "02_Excels",
+        "children": [
+          {
+            "name": "01_Area_Statement",
+            "children": []
+          },
+          {
+            "name": "02_BOQ",
+            "children": []
+          },
+          {
+            "name": "03_Project brief",
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "03_Presentations",
+        "children": [
+          {
+            "name": "01_Design_Presentations",
+            "children": [
+              {
+                "name": "01_Latest",
+                "children": [
+                  {
+                    "name": "01_PSD",
+                    "children": []
+                  },
+                  {
+                    "name": "02_JPEGs",
+                    "children": []
+                  },
+                  {
+                    "name": "03_INDESIGN",
+                    "children": []
+                  },
+                  {
+                    "name": "04_CAD",
+                    "children": []
+                  },
+                  {
+                    "name": "05_PLN",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "02_Temporary",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "02_Finishing_Schemes",
+            "children": [
+              {
+                "name": "01_Exports",
+                "children": []
+              },
+              {
+                "name": "02_Working",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "04_References",
+        "children": []
+      },
+      {
+        "name": "05_Renders",
+        "children": []
+      },
+      {
+        "name": "06_Reports",
+        "children": [
+          {
+            "name": "01_Latest",
+            "children": [
+              {
+                "name": "01_PSD",
+                "children": []
+              },
+              {
+                "name": "02_JPEGs",
+                "children": []
+              },
+              {
+                "name": "03_INDESIGN",
+                "children": []
+              },
+              {
+                "name": "04_CAD",
+                "children": []
+              },
+              {
+                "name": "05_PLN",
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "02_Temporary",
+            "children": [
+              {
+                "name": "01_PSD",
+                "children": []
+              },
+              {
+                "name": "02_JPEGs",
+                "children": []
+              },
+              {
+                "name": "03_INDESIGN",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "07_Scans",
+        "children": []
+      }
+    ]
+  },
+  {
+    "name": "06_Admin",
+    "children": [
+      {
+        "name": "01_Agreements",
+        "children": []
+      },
+      {
+        "name": "04_Project timeline",
+        "children": []
+      },
+      {
+        "name": "05_Master deliverable list",
+        "children": []
+      }
+    ]
+  }
+]
