@@ -1,0 +1,190 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+export interface CommandError {
+  message: string;
+  path: string | null;
+  fieldErrors: FieldError[];
+}
+
+export interface Profile {
+  userName: string;
+  rootFolder: string;
+  createdAt: string;
+}
+
+export interface SubProjectRecord {
+  subId: string;
+  name: string;
+  folderName: string;
+  createdAt: string;
+  origin?: string;
+  lastSeenAt?: string | null;
+  missing?: boolean;
+}
+
+export interface ProjectRecord {
+  uuid: string;
+  projectId: string;
+  name: string;
+  abv: string;
+  folderName: string;
+  createdAt: string;
+  origin?: string;
+  lastSeenAt?: string | null;
+  missing?: boolean;
+  subProjects: SubProjectRecord[];
+}
+
+export interface AppState {
+  profile: Profile | null;
+  projects: ProjectRecord[];
+  projectsRoot: string | null;
+  rootUnavailable?: boolean;
+  syncWarning?: string | null;
+}
+
+export interface SubProjectInput {
+  subId: string;
+  name: string;
+}
+
+export interface CreateProjectInput {
+  projectId: string;
+  name: string;
+  abv: string;
+  subProjects: SubProjectInput[];
+}
+
+export interface PreviewNode {
+  name: string;
+  isPlaceholder: boolean;
+  children: PreviewNode[];
+}
+
+export interface PreviewTree {
+  root: PreviewNode;
+  totalFolders: number;
+}
+
+export interface CreationCounts {
+  expected: number;
+  verified: number;
+}
+
+export interface CreateProjectResult {
+  project: ProjectRecord;
+  counts: CreationCounts;
+  projectPath: string;
+}
+
+export interface AddSubprojectResult {
+  project: ProjectRecord;
+  added: SubProjectRecord;
+  counts: CreationCounts;
+}
+
+export interface SubProjectStatus {
+  subId: string;
+  name: string;
+  folderName: string;
+  expected: number;
+  existing: number;
+  extra: number;
+  missing: boolean;
+}
+
+export interface ProjectStatus {
+  projectUuid: string;
+  projectPath: string;
+  projectMissing: boolean;
+  totalExpected: number;
+  totalExisting: number;
+  totalExtra: number;
+  extraFolders: string[];
+  subProjects: SubProjectStatus[];
+}
+
+export function isCommandError(err: unknown): err is CommandError {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as CommandError).message === "string"
+  );
+}
+
+export function getState(): Promise<AppState> {
+  return invoke<AppState>("get_state");
+}
+
+export function syncProjects(): Promise<AppState> {
+  return invoke<AppState>("sync_projects");
+}
+
+export function saveProfile(userName: string, rootFolder: string): Promise<Profile> {
+  return invoke<Profile>("save_profile", { userName, rootFolder });
+}
+
+export function buildPreview(input: CreateProjectInput): Promise<PreviewTree> {
+  return invoke<PreviewTree>("build_preview", { input });
+}
+
+export function createProject(input: CreateProjectInput): Promise<CreateProjectResult> {
+  return invoke<CreateProjectResult>("create_project", { input });
+}
+
+export function addSubproject(
+  projectUuid: string,
+  subId: string,
+  name: string,
+): Promise<AddSubprojectResult> {
+  return invoke<AddSubprojectResult>("add_subproject", {
+    projectUuid,
+    subId,
+    name,
+  });
+}
+
+export function renameProject(
+  projectUuid: string,
+  name: string,
+): Promise<ProjectRecord> {
+  return invoke<ProjectRecord>("rename_project", { projectUuid, name });
+}
+
+export function renameSubproject(
+  projectUuid: string,
+  subFolderName: string,
+  name: string,
+): Promise<ProjectRecord> {
+  return invoke<ProjectRecord>("rename_subproject", {
+    projectUuid,
+    subFolderName,
+    name,
+  });
+}
+
+export function createMissingFolders(projectUuid: string): Promise<ProjectStatus> {
+  return invoke<ProjectStatus>("create_missing_folders", { projectUuid });
+}
+
+export function projectStatus(projectUuid: string): Promise<ProjectStatus> {
+  return invoke<ProjectStatus>("project_status", { projectUuid });
+}
+
+export function getProjectTree(projectUuid: string): Promise<PreviewTree> {
+  return invoke<PreviewTree>("get_project_tree", { projectUuid });
+}
+
+export function removeProject(projectUuid: string): Promise<ProjectRecord[]> {
+  return invoke<ProjectRecord[]>("remove_project", { projectUuid });
+}
+
+export function revealInFinder(path: string): Promise<void> {
+  return invoke<void>("reveal_in_finder", { path });
+}
