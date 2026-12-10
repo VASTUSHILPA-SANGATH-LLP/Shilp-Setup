@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
+import "./App.css";
+import { EmptyState } from "./components/EmptyState";
+import { FirstLaunch } from "./components/FirstLaunch";
+import { NewProject } from "./components/NewProject";
+import { ProjectCreated } from "./components/ProjectCreated";
+import { ProjectDetail } from "./components/ProjectDetail";
+import { Sidebar } from "./components/Sidebar";
+import {
+  AppState,
+  CommandError,
+  CreateProjectResult,
+  getState,
+  isCommandError,
+} from "./lib/api";
+
+type ViewState =
+  | { kind: "empty" }
+  | { kind: "new" }
+  | { kind: "created"; result: CreateProjectResult }
+  | { kind: "detail"; projectUuid: string };
+
+function App() {
+  const [appState, setAppState] = useState<AppState | null>(null);
+  const [loadError, setLoadError] = useState<CommandError | null>(null);
+  const [view, setView] = useState<ViewState>({ kind: "empty" });
+  const [lastProjectUuid, setLastProjectUuid] = useState<string | null>(null);
+  const [syncTick, setSyncTick] = useState(0);
+
+  const refreshState = useCallback(
+    async (initial = false): Promise<AppState | null> => {
+      try {
+        const next = await getState();
+        setAppState(next);
+        setLoadError(null);
+        setSyncTick((prev) => prev + 1);
+        if (initial) {
+          if (next.projects.length > 0) {
+            setView({ kind: "detail", projectUuid: next.projects[0].uuid });
+          } else {
+            setView({ kind: "empty" });
+          }
+        }
+        return next;
+      } catch (err) {
+        if (isCommandError(err)) {
+          setLoadError(err);
+        } else {
+          setLoadError({
+            message: "Couldn't read saved application data.",
+            path: null,
+            fieldErrors: [],
+          });
+        }
+        return null;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const isMac = navigator.platform.toUpperCase().includes("MAC");
+    if (isMac) {
+      document.documentElement.dataset.platform = "macos";
+    }
+    void refreshState(true);
+  }, [refreshState]);
+
+  const profileReady = Boolean(appState?.profile);
+
+  useEffect(() => {
+    if (!profileReady) return;
+    const handleFocus = () => {
+      void refreshState(false);
+    };
+    window.addEventListener("focus", handleFocus);
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void listen("projects-synced", () => {
+        void refreshState(false);
+      }).then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", handleFocus);
+      if (unlisten) unlisten();
+    };
+  }, [profileReady, refreshState]);
+
+  useEffect(() => {
+    if (!profileReady) return;
+    function handleShortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setView({ kind: "new" });
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [profileReady]);
+
+  if (loadError) {
+    return (
+      <main className="centered-screen">
+        <div className="main-drag-strip" data-tauri-drag-region />
+        <div className="card">
+          <div className="error-banner" role="alert">
+            <AlertTriangle size={15} className="error-banner-icon" />
+            <div className="error-banner-content">
+              <div>{loadError.message}</div>
+              {loadError.path && (
+                <div className="error-banner-path">{loadError.path}</div>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!appState) {
+    return <main className="app-shell" />;
+  }
+
+  if (!appState.profile) {
+    return (
+      <FirstLaunch
+        onComplete={async () => {
+          await refreshState(true);
+        }}
+      />
+    );
+  }
+
+  const existingFolders = appState.projects.map((p) => p.folderName);
+  const selectedProjectUuid =
+    view.kind === "detail" ? view.projectUuid : null;
+  const selectedProject =
+    selectedProjectUuid !== null
+      ? appState.projects.find((p) => p.uuid === selectedProjectUuid) ?? null
+      : null;
+
+  return (
+    <div className="main-layout">
+      <Sidebar
+        projects={appState.projects}
+        selectedProjectUuid={selectedProjectUuid}
+        isNewProjectOpen={view.kind === "new"}
+        onSelectProject={(uuid) => {
+          setLastProjectUuid(uuid);
+          setView({ kind: "detail", projectUuid: uuid });
+        }}
+        onOpenNewProject={() => {
+          if (view.kind === "detail") {
+            setLastProjectUuid(view.projectUuid);
+          }
+          setView({ kind: "new" });
+        }}
+        onRefresh={() => {
+          void refreshState(false);
+        }}
+      />
+
+      <main className="main-area">
+        <div className="main-drag-strip" data-tauri-drag-region />
+        {appState.syncWarning && (
+          <div className="sync-warning-strip" role="status">
+            <AlertTriangle size={14} className="error-banner-icon" />
+            <span>{appState.syncWarning}</span>
+          </div>
+        )}
+        {view.kind === "new" ? (
+          <NewProject
+            existingProjectFolders={existingFolders}
+            onCreated={async (result) => {
+              await refreshState(false);
+              setView({ kind: "created", result });
+            }}
+            onCancel={() => {
+              const target =
+                (lastProjectUuid &&
+                appState.projects.some((p) => p.uuid === lastProjectUuid)
+                  ? lastProjectUuid
+                  : appState.projects[0]?.uuid) ?? null;
+              if (target) {
+                setView({ kind: "detail", projectUuid: target });
+              } else {
+                setView({ kind: "empty" });
+              }
+            }}
+          />
+        ) : view.kind === "created" ? (
+          <ProjectCreated
+            result={view.result}
+            onDone={async () => {
+              const uuid = view.result.project.uuid;
+              await refreshState(false);
+              setView({ kind: "detail", projectUuid: uuid });
+            }}
+          />
+        ) : view.kind === "detail" && selectedProject ? (
+          <ProjectDetail
+            project={selectedProject}
+            projectsRoot={appState.projectsRoot}
+            syncTick={syncTick}
+            onUpdated={async () => {
+              await refreshState(false);
+            }}
+            onRemoved={async () => {
+              const next = await refreshState(false);
+              if (next && next.projects.length > 0) {
+                setView({ kind: "detail", projectUuid: next.projects[0].uuid });
+              } else {
+                setView({ kind: "empty" });
+              }
+            }}
+          />
+        ) : (
+          <EmptyState onNewProject={() => setView({ kind: "new" })} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
