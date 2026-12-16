@@ -153,19 +153,35 @@ export function addSubproject(
 export function renameProject(
   projectUuid: string,
   name: string,
+  projectId?: string,
+  abv?: string,
 ): Promise<ProjectRecord> {
-  return invoke<ProjectRecord>("rename_project", { projectUuid, name });
+  return invoke<ProjectRecord>("rename_project", {
+    projectUuid,
+    name,
+    projectId: projectId ?? null,
+    abv: abv ?? null,
+  });
+}
+
+export function changeProjectId(
+  projectUuid: string,
+  projectId: string,
+): Promise<ProjectRecord> {
+  return invoke<ProjectRecord>("change_project_id", { projectUuid, projectId });
 }
 
 export function renameSubproject(
   projectUuid: string,
   subFolderName: string,
   name: string,
+  subId?: string,
 ): Promise<ProjectRecord> {
   return invoke<ProjectRecord>("rename_subproject", {
     projectUuid,
     subFolderName,
     name,
+    subId: subId ?? null,
   });
 }
 
@@ -183,6 +199,20 @@ export function getProjectTree(projectUuid: string): Promise<PreviewTree> {
 
 export function removeProject(projectUuid: string): Promise<ProjectRecord[]> {
   return invoke<ProjectRecord[]>("remove_project", { projectUuid });
+}
+
+export function deleteProject(projectUuid: string): Promise<ProjectRecord[]> {
+  return invoke<ProjectRecord[]>("delete_project", { projectUuid });
+}
+
+export function deleteSubproject(
+  projectUuid: string,
+  subFolderName: string,
+): Promise<ProjectRecord> {
+  return invoke<ProjectRecord>("delete_subproject", {
+    projectUuid,
+    subFolderName,
+  });
 }
 
 export function revealInFinder(path: string): Promise<void> {

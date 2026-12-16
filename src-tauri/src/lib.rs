@@ -38,11 +38,14 @@ pub fn run() {
             commands::create_project,
             commands::add_subproject,
             commands::rename_project,
+            commands::change_project_id,
             commands::rename_subproject,
             commands::create_missing_folders,
             commands::project_status,
             commands::get_project_tree,
             commands::remove_project,
+            commands::delete_project,
+            commands::delete_subproject,
             commands::reveal_in_finder,
         ])
         .run(tauri::generate_context!())

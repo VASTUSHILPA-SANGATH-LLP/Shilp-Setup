@@ -4,11 +4,11 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::fs_ops::{build_preview as build_preview_tree, PreviewTree};
 use crate::storage::{
-    add_subproject_in_dir, create_missing_folders_in_dir, create_project_in_dir,
-    get_state_from_dir, project_status_in_dir, project_tree_in_dir, remove_project_in_dir,
-    rename_project_in_dir, rename_subproject_in_dir, save_profile_to_dir, sync_projects_in_dir,
-    AddSubprojectResult, AppState, CommandError, CreateProjectResult, Profile, ProjectRecord,
-    ProjectStatus,
+    add_subproject_in_dir, change_project_id_in_dir, create_missing_folders_in_dir,
+    create_project_in_dir, delete_project_in_dir, delete_subproject_in_dir, get_state_from_dir,
+    project_status_in_dir, project_tree_in_dir, remove_project_in_dir, rename_project_in_dir,
+    rename_subproject_in_dir, save_profile_to_dir, sync_projects_in_dir, AddSubprojectResult,
+    AppState, CommandError, CreateProjectResult, Profile, ProjectRecord, ProjectStatus,
 };
 use crate::validation::CreateProjectInput;
 use crate::watcher::sync_watcher_from_profile;
@@ -108,9 +108,30 @@ pub async fn rename_project(
     app: AppHandle,
     project_uuid: String,
     name: String,
+    project_id: Option<String>,
+    abv: Option<String>,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || rename_project_in_dir(&data_dir, &project_uuid, &name)).await
+    run_blocking(move || {
+        rename_project_in_dir(
+            &data_dir,
+            &project_uuid,
+            &name,
+            project_id.as_deref(),
+            abv.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn change_project_id(
+    app: AppHandle,
+    project_uuid: String,
+    project_id: String,
+) -> Result<ProjectRecord, CommandError> {
+    let data_dir = resolve_data_dir(&app)?;
+    run_blocking(move || change_project_id_in_dir(&data_dir, &project_uuid, &project_id)).await
 }
 
 #[tauri::command]
@@ -119,10 +140,17 @@ pub async fn rename_subproject(
     project_uuid: String,
     sub_folder_name: String,
     name: String,
+    sub_id: Option<String>,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
     run_blocking(move || {
-        rename_subproject_in_dir(&data_dir, &project_uuid, &sub_folder_name, &name)
+        rename_subproject_in_dir(
+            &data_dir,
+            &project_uuid,
+            &sub_folder_name,
+            &name,
+            sub_id.as_deref(),
+        )
     })
     .await
 }
@@ -143,6 +171,25 @@ pub async fn remove_project(
 ) -> Result<Vec<ProjectRecord>, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
     run_blocking(move || remove_project_in_dir(&data_dir, &project_uuid)).await
+}
+
+#[tauri::command]
+pub async fn delete_project(
+    app: AppHandle,
+    project_uuid: String,
+) -> Result<Vec<ProjectRecord>, CommandError> {
+    let data_dir = resolve_data_dir(&app)?;
+    run_blocking(move || delete_project_in_dir(&data_dir, &project_uuid)).await
+}
+
+#[tauri::command]
+pub async fn delete_subproject(
+    app: AppHandle,
+    project_uuid: String,
+    sub_folder_name: String,
+) -> Result<ProjectRecord, CommandError> {
+    let data_dir = resolve_data_dir(&app)?;
+    run_blocking(move || delete_subproject_in_dir(&data_dir, &project_uuid, &sub_folder_name)).await
 }
 
 #[tauri::command]
