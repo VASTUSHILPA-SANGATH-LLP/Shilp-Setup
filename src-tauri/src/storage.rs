@@ -15,7 +15,8 @@ use crate::fs_ops::{
 };
 use crate::template::load_template;
 use crate::validation::{
-    normalize_nfc, parse_project_folder_name, parse_subproject_folder_name,
+    format_project_folder_name, format_subproject_folder_name, normalize_nfc,
+    parse_project_folder_name, parse_subproject_folder_name, validate_abv, validate_id,
     validate_project_input, validate_project_name, validate_single_subproject,
     validate_subproject_name, validate_user_name, CreateProjectInput, FieldError,
 };
@@ -433,8 +434,9 @@ fn sync_subprojects_for_project(
             .collect();
         if matching_unreg.len() == 1 {
             let u_idx = matching_unreg[0];
-            let (new_folder, _, _) = &unregistered_valid[u_idx];
+            let (new_folder, _, new_display_name) = &unregistered_valid[u_idx];
             sub_projects[m_idx].folder_name = new_folder.clone();
+            sub_projects[m_idx].name = new_display_name.clone();
             sub_projects[m_idx].missing = false;
             sub_projects[m_idx].last_seen_at = Some(now.to_string());
             consumed_unreg.insert(u_idx);
@@ -555,7 +557,11 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
         if matching_unreg.len() == 1 {
             let u_idx = matching_unreg[0];
             let (new_folder, _, new_abv) = &unregistered_valid[u_idx];
+            let old_folder = registry.projects[m_idx].folder_name.clone();
             registry.projects[m_idx].folder_name = new_folder.clone();
+            if registry.projects[m_idx].origin == "disk" && registry.projects[m_idx].name == old_folder {
+                registry.projects[m_idx].name = new_folder.clone();
+            }
             registry.projects[m_idx].abv = new_abv.clone();
             registry.projects[m_idx].missing = false;
             registry.projects[m_idx].last_seen_at = Some(now.clone());
@@ -783,6 +789,8 @@ pub fn rename_project_in_dir(
     data_dir: &Path,
     project_uuid: &str,
     new_name: &str,
+    new_project_id: Option<&str>,
+    new_abv: Option<&str>,
 ) -> Result<ProjectRecord, CommandError> {
     let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let clean_name = validate_project_name(new_name).map_err(|msg| {
@@ -795,6 +803,39 @@ pub fn rename_project_in_dir(
         )
     })?;
 
+    let clean_id_opt = match new_project_id {
+        Some(raw_id) => Some(
+            validate_id(raw_id, "Enter a project ID.").map_err(|msg| {
+                CommandError::validation(
+                    &msg.clone(),
+                    vec![FieldError {
+                        field: "projectId".to_string(),
+                        message: msg,
+                    }],
+                )
+            })?,
+        ),
+        None => None,
+    };
+
+    let clean_abv_opt = match new_abv {
+        Some(raw_abv) => Some(
+            validate_abv(raw_abv).map_err(|msg| {
+                CommandError::validation(
+                    &msg.clone(),
+                    vec![FieldError {
+                        field: "abv".to_string(),
+                        message: msg,
+                    }],
+                )
+            })?,
+        ),
+        None => None,
+    };
+
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
+    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
     let mut registry = load_registry(data_dir)?;
     let idx = registry
         .projects
@@ -802,7 +843,126 @@ pub fn rename_project_in_dir(
         .position(|p| p.uuid == project_uuid)
         .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
 
+    let target_id = clean_id_opt.unwrap_or_else(|| registry.projects[idx].project_id.clone());
+    let target_abv = clean_abv_opt.unwrap_or_else(|| registry.projects[idx].abv.clone());
+    let old_folder = registry.projects[idx].folder_name.clone();
+    let new_folder = format_project_folder_name(&target_id, &target_abv);
+
+    if old_folder != new_folder {
+        let new_lower = normalize_nfc(&new_folder).to_lowercase();
+        let old_lower = normalize_nfc(&old_folder).to_lowercase();
+        if new_lower != old_lower {
+            let dup_reg = registry
+                .projects
+                .iter()
+                .enumerate()
+                .any(|(i, p)| i != idx && normalize_nfc(&p.folder_name).to_lowercase() == new_lower);
+            let new_dir = root.join(&new_folder);
+            if dup_reg || new_dir.exists() {
+                let msg = format!("A project folder named '{new_folder}' already exists.");
+                return Err(CommandError::validation(
+                    &msg.clone(),
+                    vec![FieldError {
+                        field: "projectId".to_string(),
+                        message: msg,
+                    }],
+                ));
+            }
+        }
+
+        let old_dir = root.join(&old_folder);
+        let new_dir = root.join(&new_folder);
+        if old_dir.is_dir() {
+            fs::rename(&old_dir, &new_dir).map_err(|err| {
+                CommandError::with_path(
+                    format!("Couldn't rename project folder: {err}"),
+                    Some(old_dir.to_string_lossy().to_string()),
+                )
+            })?;
+        }
+    }
+
+    registry.projects[idx].project_id = target_id;
+    registry.projects[idx].abv = target_abv;
+    registry.projects[idx].folder_name = new_folder;
     registry.projects[idx].name = clean_name;
+    let updated = registry.projects[idx].clone();
+    save_registry(data_dir, &registry)?;
+    Ok(updated)
+}
+
+pub fn change_project_id_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    new_project_id: &str,
+) -> Result<ProjectRecord, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let clean_id = validate_id(new_project_id, "Enter a project ID.").map_err(|msg| {
+        CommandError::validation(
+            &msg.clone(),
+            vec![FieldError {
+                field: "projectId".to_string(),
+                message: msg,
+            }],
+        )
+    })?;
+
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
+    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let mut registry = load_registry(data_dir)?;
+
+    let idx = registry
+        .projects
+        .iter()
+        .position(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+
+    let old_folder = registry.projects[idx].folder_name.clone();
+    let abv = registry.projects[idx].abv.clone();
+    let new_folder = format_project_folder_name(&clean_id, &abv);
+
+    if old_folder != new_folder {
+        let new_lower = normalize_nfc(&new_folder).to_lowercase();
+        let old_lower = normalize_nfc(&old_folder).to_lowercase();
+
+        if new_lower != old_lower {
+            let dup_reg = registry
+                .projects
+                .iter()
+                .enumerate()
+                .any(|(i, p)| i != idx && normalize_nfc(&p.folder_name).to_lowercase() == new_lower);
+            let new_dir = root.join(&new_folder);
+            if dup_reg || new_dir.exists() {
+                let msg = format!("A project folder named '{new_folder}' already exists.");
+                return Err(CommandError::validation(
+                    &msg.clone(),
+                    vec![FieldError {
+                        field: "projectId".to_string(),
+                        message: msg,
+                    }],
+                ));
+            }
+        }
+
+        let old_dir = root.join(&old_folder);
+        let new_dir = root.join(&new_folder);
+        if old_dir.is_dir() {
+            fs::rename(&old_dir, &new_dir).map_err(|err| {
+                CommandError::with_path(
+                    format!("Couldn't rename project folder: {err}"),
+                    Some(old_dir.to_string_lossy().to_string()),
+                )
+            })?;
+        }
+    }
+
+    registry.projects[idx].project_id = clean_id;
+    registry.projects[idx].folder_name = new_folder.clone();
+    if registry.projects[idx].origin == "disk" && registry.projects[idx].name == old_folder {
+        registry.projects[idx].name = new_folder;
+    }
+
     let updated = registry.projects[idx].clone();
     save_registry(data_dir, &registry)?;
     Ok(updated)
@@ -813,9 +973,10 @@ pub fn rename_subproject_in_dir(
     project_uuid: &str,
     sub_folder_name: &str,
     new_name: &str,
+    new_sub_id: Option<&str>,
 ) -> Result<ProjectRecord, CommandError> {
     let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (display_name, _) = validate_subproject_name(new_name).map_err(|msg| {
+    let (display_name, folder_part) = validate_subproject_name(new_name).map_err(|msg| {
         CommandError::validation(
             &msg,
             vec![FieldError {
@@ -825,6 +986,24 @@ pub fn rename_subproject_in_dir(
         )
     })?;
 
+    let clean_sub_id_opt = match new_sub_id {
+        Some(raw_id) => Some(
+            validate_id(raw_id, "Enter a sub-project ID.").map_err(|msg| {
+                CommandError::validation(
+                    &msg.clone(),
+                    vec![FieldError {
+                        field: "subId".to_string(),
+                        message: msg,
+                    }],
+                )
+            })?,
+        ),
+        None => None,
+    };
+
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
+    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
     let mut registry = load_registry(data_dir)?;
     let p_idx = registry
         .projects
@@ -839,7 +1018,57 @@ pub fn rename_subproject_in_dir(
         .position(|sp| normalize_nfc(&sp.folder_name).to_lowercase() == target_lower)
         .ok_or_else(|| CommandError::plain("Sub-project not found in registry."))?;
 
+    let old_folder = registry.projects[p_idx].sub_projects[sp_idx].folder_name.clone();
+    let sub_id = clean_sub_id_opt
+        .unwrap_or_else(|| registry.projects[p_idx].sub_projects[sp_idx].sub_id.clone());
+    let new_folder = format_subproject_folder_name(&sub_id, &folder_part);
+
+    let sub_id_lower = normalize_nfc(&sub_id).to_lowercase();
+    let dup_id = registry.projects[p_idx]
+        .sub_projects
+        .iter()
+        .enumerate()
+        .any(|(i, sp)| i != sp_idx && normalize_nfc(&sp.sub_id).to_lowercase() == sub_id_lower);
+    if dup_id {
+        let msg = format!("Sub-project ID '{sub_id}' is already used in this project.");
+        return Err(CommandError::validation(
+            &msg.clone(),
+            vec![FieldError {
+                field: "subId".to_string(),
+                message: msg,
+            }],
+        ));
+    }
+
+    if old_folder != new_folder {
+        let project_dir = root.join(&registry.projects[p_idx].folder_name);
+        let old_dir = project_dir.join(&old_folder);
+        let new_dir = project_dir.join(&new_folder);
+
+        if old_folder.to_lowercase() != new_folder.to_lowercase() && new_dir.exists() {
+            let msg = format!("A folder named '{new_folder}' already exists.");
+            return Err(CommandError::validation(
+                &msg.clone(),
+                vec![FieldError {
+                    field: "name".to_string(),
+                    message: msg,
+                }],
+            ));
+        }
+
+        if old_dir.is_dir() {
+            fs::rename(&old_dir, &new_dir).map_err(|err| {
+                CommandError::with_path(
+                    format!("Couldn't rename sub-project folder: {err}"),
+                    Some(old_dir.to_string_lossy().to_string()),
+                )
+            })?;
+        }
+    }
+
+    registry.projects[p_idx].sub_projects[sp_idx].sub_id = sub_id;
     registry.projects[p_idx].sub_projects[sp_idx].name = display_name;
+    registry.projects[p_idx].sub_projects[sp_idx].folder_name = new_folder;
     let updated = registry.projects[p_idx].clone();
     save_registry(data_dir, &registry)?;
     Ok(updated)
@@ -1013,4 +1242,89 @@ pub fn remove_project_in_dir(
     }
     save_registry(data_dir, &registry)?;
     Ok(registry.projects)
+}
+
+pub fn delete_project_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+) -> Result<Vec<ProjectRecord>, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
+    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let mut registry = load_registry(data_dir)?;
+    let idx = registry
+        .projects
+        .iter()
+        .position(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+
+    let folder_name = registry.projects[idx].folder_name.clone();
+    if folder_name.contains('/') || folder_name.contains('\\') || folder_name == ".." {
+        return Err(CommandError::plain("Invalid project folder name."));
+    }
+
+    let proj_dir = root.join(&folder_name);
+    if proj_dir.is_dir() {
+        fs::remove_dir_all(&proj_dir).map_err(|err| {
+            CommandError::with_path(
+                format!("Couldn't delete project folder: {err}"),
+                Some(proj_dir.to_string_lossy().to_string()),
+            )
+        })?;
+    }
+
+    registry.projects.remove(idx);
+    save_registry(data_dir, &registry)?;
+    Ok(registry.projects)
+}
+
+pub fn delete_subproject_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    sub_folder_name: &str,
+) -> Result<ProjectRecord, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
+    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let mut registry = load_registry(data_dir)?;
+
+    let p_idx = registry
+        .projects
+        .iter()
+        .position(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+
+    let target_lower = normalize_nfc(sub_folder_name).to_lowercase();
+    let sp_idx = registry.projects[p_idx]
+        .sub_projects
+        .iter()
+        .position(|sp| normalize_nfc(&sp.folder_name).to_lowercase() == target_lower)
+        .ok_or_else(|| CommandError::plain("Sub-project not found in registry."))?;
+
+    let actual_sub_folder = registry.projects[p_idx].sub_projects[sp_idx].folder_name.clone();
+    if actual_sub_folder.contains('/')
+        || actual_sub_folder.contains('\\')
+        || actual_sub_folder == ".."
+    {
+        return Err(CommandError::plain("Invalid sub-project folder name."));
+    }
+
+    let sub_dir = root
+        .join(&registry.projects[p_idx].folder_name)
+        .join(&actual_sub_folder);
+    if sub_dir.is_dir() {
+        fs::remove_dir_all(&sub_dir).map_err(|err| {
+            CommandError::with_path(
+                format!("Couldn't delete sub-project folder: {err}"),
+                Some(sub_dir.to_string_lossy().to_string()),
+            )
+        })?;
+    }
+
+    registry.projects[p_idx].sub_projects.remove(sp_idx);
+    let updated = registry.projects[p_idx].clone();
+    save_registry(data_dir, &registry)?;
+    Ok(updated)
 }
