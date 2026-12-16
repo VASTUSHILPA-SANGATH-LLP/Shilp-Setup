@@ -14,6 +14,8 @@ import {
   addSubproject,
   CommandError,
   createMissingFolders,
+  deleteProject,
+  deleteSubproject,
   getProjectTree,
   isCommandError,
   PreviewTree,
@@ -30,6 +32,7 @@ import {
   capitalizeLiveWords,
   formatSubProjectFolderName,
   sanitizeSpaces,
+  validateAbv,
   validateId,
   validateProjectName,
   validateSubProjectName,
@@ -75,6 +78,18 @@ export function ProjectDetail({
   const [renameServerError, setRenameServerError] = useState<string | null>(null);
   const [renamingBusy, setRenamingBusy] = useState(false);
 
+  const [editingIdOpen, setEditingIdOpen] = useState(false);
+  const [projectIdValue, setProjectIdValue] = useState("");
+  const [idTouched, setIdTouched] = useState(false);
+  const [idServerError, setIdServerError] = useState<string | null>(null);
+  const [idBusy, setIdBusy] = useState(false);
+
+  const [editingAbvOpen, setEditingAbvOpen] = useState(false);
+  const [abvValue, setAbvValue] = useState("");
+  const [abvTouched, setAbvTouched] = useState(false);
+  const [abvServerError, setAbvServerError] = useState<string | null>(null);
+  const [abvBusy, setAbvBusy] = useState(false);
+
   const [repairBusy, setRepairBusy] = useState(false);
 
   const [addingOpen, setAddingOpen] = useState(false);
@@ -88,12 +103,18 @@ export function ProjectDetail({
   const [addingBusy, setAddingBusy] = useState(false);
 
   const [editingSubFolder, setEditingSubFolder] = useState<string | null>(null);
+  const [subRenameIdValue, setSubRenameIdValue] = useState("");
   const [subRenameValue, setSubRenameValue] = useState("");
   const [subRenameTouched, setSubRenameTouched] = useState(false);
   const [subRenameServerError, setSubRenameServerError] = useState<string | null>(null);
   const [subRenamingBusy, setSubRenamingBusy] = useState(false);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmDeleteDiskOpen, setConfirmDeleteDiskOpen] = useState(false);
+  const [confirmDeleteSub, setConfirmDeleteSub] = useState<{
+    folderName: string;
+    name: string;
+  } | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const [treeOpen, setTreeOpen] = useState(false);
@@ -361,8 +382,8 @@ export function ProjectDetail({
     e.preventDefault();
     setRenameTouched(true);
     setRenameServerError(null);
-    const clientErr = validateProjectName(renameValue);
-    if (clientErr) return;
+    const nameErr = validateProjectName(renameValue);
+    if (nameErr) return;
     if (renamingBusy) return;
 
     setRenamingBusy(true);
@@ -382,27 +403,129 @@ export function ProjectDetail({
     }
   }
 
+  async function handleProjectIdSubmit(e: FormEvent) {
+    e.preventDefault();
+    setIdTouched(true);
+    setIdServerError(null);
+    const err = validateId(projectIdValue, "Enter a project ID.");
+    if (err || idBusy) return;
+
+    setIdBusy(true);
+    try {
+      const updated = await renameProject(project.uuid, project.name, projectIdValue);
+      setEditingIdOpen(false);
+      await onUpdated();
+      setInlineSuccess(`Project ID updated to ${updated.projectId} (${updated.folderName}).`);
+    } catch (err) {
+      if (isCommandError(err)) {
+        setIdServerError(err.fieldErrors[0]?.message ?? err.message);
+      } else {
+        setIdServerError("Couldn't update project ID.");
+      }
+    } finally {
+      setIdBusy(false);
+    }
+  }
+
+  async function handleAbvSubmit(e: FormEvent) {
+    e.preventDefault();
+    setAbvTouched(true);
+    setAbvServerError(null);
+    const err = validateAbv(abvValue);
+    if (err || abvBusy) return;
+
+    setAbvBusy(true);
+    try {
+      const updated = await renameProject(project.uuid, project.name, undefined, abvValue);
+      setEditingAbvOpen(false);
+      await onUpdated();
+      setInlineSuccess(`Abbreviation updated to ${updated.abv} (${updated.folderName}).`);
+    } catch (err) {
+      if (isCommandError(err)) {
+        setAbvServerError(err.fieldErrors[0]?.message ?? err.message);
+      } else {
+        setAbvServerError("Couldn't update abbreviation.");
+      }
+    } finally {
+      setAbvBusy(false);
+    }
+  }
+
   async function handleSubRenameSubmit(e: FormEvent, folderName: string) {
     e.preventDefault();
     setSubRenameTouched(true);
     setSubRenameServerError(null);
-    const clientErr = validateSubProjectName(subRenameValue);
-    if (clientErr) return;
+    const idErr = validateId(subRenameIdValue, "Enter a sub-project ID.");
+    const nameErr = validateSubProjectName(subRenameValue);
+    if (idErr || nameErr) return;
     if (subRenamingBusy) return;
 
     setSubRenamingBusy(true);
     try {
-      await renameSubproject(project.uuid, folderName, subRenameValue);
+      await renameSubproject(
+        project.uuid,
+        folderName,
+        subRenameValue,
+        subRenameIdValue,
+      );
       setEditingSubFolder(null);
       await onUpdated();
     } catch (err) {
       if (isCommandError(err)) {
         setSubRenameServerError(err.fieldErrors[0]?.message ?? err.message);
       } else {
-        setSubRenameServerError("Couldn't rename sub-project.");
+        setSubRenameServerError("Couldn't update sub-project.");
       }
     } finally {
       setSubRenamingBusy(false);
+    }
+  }
+
+  async function handleConfirmDeleteFromDisk() {
+    if (removing) return;
+    setRemoving(true);
+    setConfirmDeleteDiskOpen(false);
+    try {
+      await deleteProject(project.uuid);
+      await onRemoved();
+    } catch (err) {
+      setBannerError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't delete project folders.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  async function handleConfirmDeleteSub() {
+    if (!confirmDeleteSub || removing) return;
+    const target = confirmDeleteSub;
+    setRemoving(true);
+    setConfirmDeleteSub(null);
+    setBannerError(null);
+    setInlineSuccess(null);
+    try {
+      await deleteSubproject(project.uuid, target.folderName);
+      await onUpdated();
+      setInlineSuccess(`Deleted "${target.name}" (${target.folderName}).`);
+    } catch (err) {
+      setBannerError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't delete sub-project.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -531,15 +654,23 @@ export function ProjectDetail({
                   }}
                   onBlur={() => setRenameTouched(true)}
                 />
-                <button type="submit" className="btn btn-primary" disabled={renamingBusy}>
-                  Save
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-inline-icon"
+                  aria-label="Save project"
+                  title="Save"
+                  disabled={renamingBusy}
+                >
+                  <Check size={14} />
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary btn-inline-icon"
+                  aria-label="Cancel"
+                  title="Cancel"
                   onClick={() => setRenamingOpen(false)}
                 >
-                  Cancel
+                  <X size={14} />
                 </button>
               </div>
               {renameError && <span className="field-error">{renameError}</span>}
@@ -581,11 +712,11 @@ export function ProjectDetail({
                       role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
-                        setConfirmOpen(true);
+                        setConfirmDeleteDiskOpen(true);
                       }}
                     >
                       <Trash2 size={13} />
-                      <span>Remove from list</span>
+                      <span>Delete project</span>
                     </button>
                   </div>
                 )}
@@ -618,11 +749,164 @@ export function ProjectDetail({
         <div className="info-grid">
           <div className="info-item">
             <span className="info-label">Project ID</span>
-            <span className="info-value">{project.projectId}</span>
+            {editingIdOpen ? (
+              <form
+                className="info-inline-form"
+                onSubmit={(e) => void handleProjectIdSubmit(e)}
+                noValidate
+              >
+                <div className="info-inline-row">
+                  <input
+                    aria-label="Project ID"
+                    type="text"
+                    autoFocus
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className={`text-input info-inline-input${
+                      idServerError ||
+                      (idTouched && validateId(projectIdValue, "Enter a project ID."))
+                        ? " has-error"
+                        : ""
+                    }`}
+                    value={projectIdValue}
+                    onChange={(e) => {
+                      setProjectIdValue(e.target.value);
+                      setIdServerError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setEditingIdOpen(false);
+                    }}
+                    onBlur={() => setIdTouched(true)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary info-inline-icon"
+                    aria-label="Save project ID"
+                    title="Save"
+                    disabled={idBusy}
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary info-inline-icon"
+                    aria-label="Cancel"
+                    title="Cancel"
+                    onClick={() => setEditingIdOpen(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                {(idServerError ||
+                  (idTouched && validateId(projectIdValue, "Enter a project ID."))) && (
+                  <span className="field-error">
+                    {idServerError ?? validateId(projectIdValue, "Enter a project ID.")}
+                  </span>
+                )}
+              </form>
+            ) : (
+              <div className="info-value-editable">
+                <span className="info-value">{project.projectId}</span>
+                {!projectIsMissing && (
+                  <button
+                    type="button"
+                    className="btn-row-rename"
+                    aria-label="Edit project ID"
+                    title="Edit project ID"
+                    onClick={() => {
+                      setIdServerError(null);
+                      setIdTouched(false);
+                      setProjectIdValue(project.projectId);
+                      setEditingIdOpen(true);
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="info-item">
             <span className="info-label">Abbreviation</span>
-            <span className="info-value">{project.abv}</span>
+            {editingAbvOpen ? (
+              <form
+                className="info-inline-form"
+                onSubmit={(e) => void handleAbvSubmit(e)}
+                noValidate
+              >
+                <div className="info-inline-row">
+                  <input
+                    aria-label="Abbreviation"
+                    type="text"
+                    autoFocus
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    maxLength={8}
+                    className={`text-input info-inline-input info-inline-abv${
+                      abvServerError || (abvTouched && validateAbv(abvValue))
+                        ? " has-error"
+                        : ""
+                    }`}
+                    value={abvValue}
+                    onChange={(e) => {
+                      setAbvValue(e.target.value.toUpperCase());
+                      setAbvServerError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setEditingAbvOpen(false);
+                    }}
+                    onBlur={() => setAbvTouched(true)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary info-inline-icon"
+                    aria-label="Save abbreviation"
+                    title="Save"
+                    disabled={abvBusy}
+                  >
+                    <Check size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary info-inline-icon"
+                    aria-label="Cancel"
+                    title="Cancel"
+                    onClick={() => setEditingAbvOpen(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                {(abvServerError || (abvTouched && validateAbv(abvValue))) && (
+                  <span className="field-error">
+                    {abvServerError ?? validateAbv(abvValue)}
+                  </span>
+                )}
+              </form>
+            ) : (
+              <div className="info-value-editable">
+                <span className="info-value">{project.abv}</span>
+                {!projectIsMissing && (
+                  <button
+                    type="button"
+                    className="btn-row-rename"
+                    aria-label="Edit abbreviation"
+                    title="Edit abbreviation"
+                    onClick={() => {
+                      setAbvServerError(null);
+                      setAbvTouched(false);
+                      setAbvValue(project.abv);
+                      setEditingAbvOpen(true);
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="info-item">
             <span className="info-label">Created</span>
@@ -808,12 +1092,36 @@ export function ProjectDetail({
             const isEditing = editingSubFolder === sp.folderName;
             const rowRenameErr = isEditing
               ? subRenameServerError ??
-                (subRenameTouched ? validateSubProjectName(subRenameValue) : null)
+                (subRenameTouched
+                  ? validateId(subRenameIdValue, "Enter a sub-project ID.") ??
+                    validateSubProjectName(subRenameValue)
+                  : null)
               : null;
 
             return (
               <div key={sp.folderName} className="detail-subproject-row">
-                <span className="detail-sub-id">{sp.subId}</span>
+                {isEditing ? (
+                  <input
+                    aria-label={`Edit ID for ${sp.name}`}
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className={`text-input sub-edit-id-input${rowRenameErr ? " has-error" : ""}`}
+                    value={subRenameIdValue}
+                    onChange={(e) => {
+                      setSubRenameIdValue(e.target.value);
+                      setSubRenameServerError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setEditingSubFolder(null);
+                    }}
+                    onBlur={() => setSubRenameTouched(true)}
+                  />
+                ) : (
+                  <span className="detail-sub-id">{sp.subId}</span>
+                )}
                 {isEditing ? (
                   <form
                     className="sub-rename-form"
@@ -852,17 +1160,21 @@ export function ProjectDetail({
                       />
                       <button
                         type="submit"
-                        className="btn btn-primary"
+                        className="btn btn-primary btn-inline-icon"
+                        aria-label="Save sub-project"
+                        title="Save"
                         disabled={subRenamingBusy}
                       >
-                        Save
+                        <Check size={14} />
                       </button>
                       <button
                         type="button"
-                        className="btn btn-secondary"
+                        className="btn btn-secondary btn-inline-icon"
+                        aria-label="Cancel"
+                        title="Cancel"
                         onClick={() => setEditingSubFolder(null)}
                       >
-                        Cancel
+                        <X size={14} />
                       </button>
                     </div>
                     {rowRenameErr && (
@@ -870,48 +1182,67 @@ export function ProjectDetail({
                     )}
                   </form>
                 ) : (
-                  <span>{sp.name}</span>
+                  <>
+                    <span>{sp.name}</span>
+                    <span className="detail-sub-folder" title={sp.folderName}>
+                      {sp.folderName}
+                    </span>
+                    <span
+                      className={`detail-sub-count${spMissingFolder || spIncomplete ? " is-danger" : ""}`}
+                    >
+                      {counts ? (
+                        spMissingFolder ? (
+                          "Can't find folder"
+                        ) : (
+                          <>
+                            {counts.existing} of {counts.expected}
+                            {counts.extra > 0 && (
+                              <span className="count-extra">
+                                {" "}
+                                · {counts.extra} extra
+                              </span>
+                            )}
+                          </>
+                        )
+                      ) : sp.missing ? (
+                        "Can't find folder"
+                      ) : (
+                        "—"
+                      )}
+                    </span>
+                  </>
                 )}
-                <span className="detail-sub-folder" title={sp.folderName}>
-                  {sp.folderName}
-                </span>
-                <span
-                  className={`detail-sub-count${spMissingFolder || spIncomplete ? " is-danger" : ""}`}
-                >
-                  {counts ? (
-                    spMissingFolder ? (
-                      "Can't find folder"
-                    ) : (
-                      <>
-                        {counts.existing} of {counts.expected}
-                        {counts.extra > 0 && (
-                          <span className="count-extra">
-                            {" "}
-                            · {counts.extra} extra
-                          </span>
-                        )}
-                      </>
-                    )
-                  ) : sp.missing ? (
-                    "Can't find folder"
-                  ) : (
-                    "—"
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="btn-row-rename"
-                  aria-label={`Rename ${sp.name}`}
-                  title="Rename sub-project"
-                  onClick={() => {
-                    setSubRenameServerError(null);
-                    setSubRenameTouched(false);
-                    setSubRenameValue(capitalizeLiveWords(sp.name));
-                    setEditingSubFolder(sp.folderName);
-                  }}
-                >
-                  <Pencil size={12} />
-                </button>
+                <div className="detail-row-actions">
+                  <button
+                    type="button"
+                    className="btn-row-rename"
+                    aria-label={`Edit ${sp.name}`}
+                    title="Edit sub-project"
+                    onClick={() => {
+                      setSubRenameServerError(null);
+                      setSubRenameTouched(false);
+                      setSubRenameIdValue(sp.subId);
+                      setSubRenameValue(capitalizeLiveWords(sp.name));
+                      setEditingSubFolder(sp.folderName);
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-row-rename is-danger"
+                    aria-label={`Delete ${sp.name}`}
+                    title="Delete sub-project folder"
+                    onClick={() =>
+                      setConfirmDeleteSub({
+                        folderName: sp.folderName,
+                        name: sp.name,
+                      })
+                    }
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -968,6 +1299,84 @@ export function ProjectDetail({
                   onClick={handleConfirmRemove}
                 >
                   Remove
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmDeleteDiskOpen && (
+          <div
+            className="dialog-backdrop"
+            onClick={() => setConfirmDeleteDiskOpen(false)}
+          >
+            <div
+              className="dialog-card"
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="dialog-title">
+                Delete &ldquo;{project.name}&rdquo; from disk?
+              </h2>
+              <p className="dialog-message">
+                This permanently deletes {project.folderName} and all folders and
+                files inside it.
+              </p>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  autoFocus
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmDeleteDiskOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleConfirmDeleteFromDisk}
+                >
+                  Delete folders
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmDeleteSub && (
+          <div
+            className="dialog-backdrop"
+            onClick={() => setConfirmDeleteSub(null)}
+          >
+            <div
+              className="dialog-card"
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="dialog-title">
+                Delete &ldquo;{confirmDeleteSub.name}&rdquo;?
+              </h2>
+              <p className="dialog-message">
+                This permanently deletes the folder {confirmDeleteSub.folderName} and
+                everything inside it from disk.
+              </p>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  autoFocus
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmDeleteSub(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleConfirmDeleteSub}
+                >
+                  Delete folder
                 </button>
               </div>
             </div>
