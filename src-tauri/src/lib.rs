@@ -34,6 +34,7 @@ pub fn run() {
             commands::get_state,
             commands::sync_projects,
             commands::save_profile,
+            commands::recreate_projects_root,
             commands::build_preview,
             commands::create_project,
             commands::add_subproject,
@@ -46,6 +47,14 @@ pub fn run() {
             commands::remove_project,
             commands::delete_project,
             commands::delete_subproject,
+            commands::recreate_project_folders,
+            commands::recreate_subproject_folders,
+            commands::rename_tree_folder,
+            commands::create_tree_folder,
+            commands::delete_tree_folder,
+            commands::get_template_nodes,
+            commands::save_custom_template_cmd,
+            commands::reset_custom_template_cmd,
             commands::reveal_in_finder,
         ])
         .run(tauri::generate_context!())
