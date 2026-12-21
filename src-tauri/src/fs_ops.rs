@@ -166,6 +166,20 @@ pub fn create_and_verify_subprojects(
         message: msg,
         path: None,
     })?;
+    create_and_verify_subprojects_with_template(
+        projects_root,
+        project_folder_name,
+        subproject_folders,
+        &template,
+    )
+}
+
+pub fn create_and_verify_subprojects_with_template(
+    projects_root: &Path,
+    project_folder_name: &str,
+    subproject_folders: &[String],
+    template: &[TemplateNode],
+) -> Result<CreationCounts, FsOpError> {
 
     verify_root_writable(projects_root)?;
 
@@ -370,4 +384,122 @@ pub fn read_project_disk_tree(project_dir: &Path, folder_name: &str) -> Result<P
         },
         total_folders,
     })
+}
+
+fn validate_single_folder_segment(name: &str) -> Result<String, FsOpError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+    {
+        return Err(FsOpError {
+            message: "Enter a valid folder name without slashes or colons.".to_string(),
+            path: None,
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
+fn safe_join_inside_project(project_dir: &Path, rel_path: &str) -> Result<PathBuf, FsOpError> {
+    let mut cur = project_dir.to_path_buf();
+    for part in rel_path.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        if part == "." || part == ".." || part.contains(':') {
+            return Err(FsOpError {
+                message: "Invalid folder path.".to_string(),
+                path: None,
+            });
+        }
+        cur.push(part);
+    }
+    Ok(cur)
+}
+
+pub fn rename_tree_folder_on_disk(
+    project_dir: &Path,
+    rel_path: &str,
+    new_name: &str,
+) -> Result<(), FsOpError> {
+    let clean = validate_single_folder_segment(new_name)?;
+    let target = safe_join_inside_project(project_dir, rel_path)?;
+    if target == project_dir {
+        return Err(FsOpError {
+            message: "Use Project Edit to rename the project root folder.".to_string(),
+            path: None,
+        });
+    }
+    if !target.is_dir() {
+        return Err(FsOpError {
+            message: "Folder not found on disk.".to_string(),
+            path: Some(target.display().to_string()),
+        });
+    }
+    let parent = target.parent().ok_or_else(|| FsOpError {
+        message: "Invalid folder parent.".to_string(),
+        path: None,
+    })?;
+    let dest = parent.join(&clean);
+    if target != dest {
+        let same_ci = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case(&clean))
+            .unwrap_or(false);
+        if !same_ci && dest.exists() {
+            return Err(FsOpError {
+                message: format!("A folder named '{clean}' already exists here."),
+                path: Some(dest.display().to_string()),
+            });
+        }
+        fs::rename(&target, &dest).map_err(|err| FsOpError {
+            message: format!("Couldn't rename folder: {err}"),
+            path: Some(target.display().to_string()),
+        })?;
+    }
+    Ok(())
+}
+
+pub fn create_tree_folder_on_disk(
+    project_dir: &Path,
+    parent_rel_path: &str,
+    folder_name: &str,
+) -> Result<(), FsOpError> {
+    let clean = validate_single_folder_segment(folder_name)?;
+    let parent = safe_join_inside_project(project_dir, parent_rel_path)?;
+    if !parent.is_dir() {
+        return Err(FsOpError {
+            message: "Parent folder not found on disk.".to_string(),
+            path: Some(parent.display().to_string()),
+        });
+    }
+    let dest = parent.join(&clean);
+    if dest.exists() {
+        return Err(FsOpError {
+            message: format!("A folder named '{clean}' already exists here."),
+            path: Some(dest.display().to_string()),
+        });
+    }
+    fs::create_dir_all(&dest).map_err(|err| FsOpError {
+        message: format!("Couldn't create folder: {err}"),
+        path: Some(dest.display().to_string()),
+    })
+}
+
+pub fn delete_tree_folder_on_disk(project_dir: &Path, rel_path: &str) -> Result<(), FsOpError> {
+    let target = safe_join_inside_project(project_dir, rel_path)?;
+    if target == project_dir {
+        return Err(FsOpError {
+            message: "Use Delete project to delete the entire project.".to_string(),
+            path: None,
+        });
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|err| FsOpError {
+            message: format!("Couldn't delete folder: {err}"),
+            path: Some(target.display().to_string()),
+        })?;
+    }
+    Ok(())
 }
