@@ -9,11 +9,12 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::fs_ops::{
-    check_subproject_status, create_and_verify_subprojects, list_visible_subdirs,
-    read_project_disk_tree, user_projects_root, verify_root_writable, CreationCounts, FsOpError,
+    check_subproject_status, create_and_verify_subprojects_with_template, create_tree_folder_on_disk,
+    delete_tree_folder_on_disk, list_visible_subdirs, read_project_disk_tree,
+    rename_tree_folder_on_disk, user_projects_root, verify_root_writable, CreationCounts, FsOpError,
     PreviewTree,
 };
-use crate::template::load_template;
+use crate::template::load_template_for_data_dir;
 use crate::validation::{
     format_project_folder_name, format_subproject_folder_name, normalize_nfc,
     parse_project_folder_name, parse_subproject_folder_name, validate_abv, validate_id,
@@ -35,6 +36,16 @@ pub struct Profile {
     pub user_name: String,
     pub root_folder: String,
     pub created_at: String,
+    #[serde(default)]
+    pub direct_root: bool,
+}
+
+pub fn profile_projects_root(profile: &Profile) -> PathBuf {
+    if profile.direct_root {
+        PathBuf::from(&profile.root_folder)
+    } else {
+        user_projects_root(Path::new(&profile.root_folder), &profile.user_name)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +61,8 @@ pub struct SubProjectRecord {
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub missing: bool,
+    #[serde(default)]
+    pub naming_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +80,8 @@ pub struct ProjectRecord {
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub missing: bool,
+    #[serde(default)]
+    pub naming_warning: Option<String>,
     pub sub_projects: Vec<SubProjectRecord>,
 }
 
@@ -328,20 +343,15 @@ pub fn save_profile_to_dir(
     data_dir: &Path,
     user_name: &str,
     root_folder: &str,
+    direct_root: Option<bool>,
+    create_folder: Option<bool>,
 ) -> Result<Profile, CommandError> {
-    let clean_name = validate_user_name(user_name).map_err(|msg| {
-        CommandError::validation(
-            &msg,
-            vec![FieldError {
-                field: "userName".to_string(),
-                message: msg.clone(),
-            }],
-        )
-    })?;
+    let is_direct = direct_root.unwrap_or(true);
+    let should_create = create_folder.unwrap_or(false);
 
     let trimmed_root = root_folder.trim();
     if trimmed_root.is_empty() {
-        let msg = "Choose a root folder.".to_string();
+        let msg = "Choose a named folder.".to_string();
         return Err(CommandError::validation(
             &msg,
             vec![FieldError {
@@ -352,25 +362,71 @@ pub fn save_profile_to_dir(
     }
 
     let root_path = Path::new(trimmed_root);
-    verify_root_writable(root_path)?;
+    let (clean_name, projects_dir) = if is_direct {
+        if should_create {
+            fs::create_dir_all(root_path).map_err(|err| {
+                CommandError::with_path(
+                    format!("Couldn't create named folder: {err}"),
+                    Some(root_path.display().to_string()),
+                )
+            })?;
+        }
+        verify_root_writable(root_path)?;
+        let derived_name = if user_name.trim().is_empty() {
+            root_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Studio")
+                .to_string()
+        } else {
+            validate_user_name(user_name).unwrap_or_else(|_| user_name.trim().to_string())
+        };
+        (derived_name, root_path.to_path_buf())
+    } else {
+        let clean_name = validate_user_name(user_name).map_err(|msg| {
+            CommandError::validation(
+                &msg,
+                vec![FieldError {
+                    field: "userName".to_string(),
+                    message: msg.clone(),
+                }],
+            )
+        })?;
+        verify_root_writable(root_path)?;
+        let projects_dir = user_projects_root(root_path, &clean_name);
+        fs::create_dir_all(&projects_dir).map_err(|err| {
+            CommandError::with_path(
+                format!("Couldn't create projects folder: {err}"),
+                Some(projects_dir.display().to_string()),
+            )
+        })?;
+        verify_root_writable(&projects_dir)?;
+        (clean_name, projects_dir)
+    };
 
-    let projects_dir = user_projects_root(root_path, &clean_name);
-    fs::create_dir_all(&projects_dir).map_err(|err| {
-        CommandError::with_path(
-            format!("Couldn't create projects folder: {err}"),
-            Some(projects_dir.display().to_string()),
-        )
-    })?;
-    verify_root_writable(&projects_dir)?;
-
+    let _ = projects_dir;
     let profile = Profile {
         user_name: clean_name,
         root_folder: root_path.display().to_string(),
         created_at: Utc::now().to_rfc3339(),
+        direct_root: is_direct,
     };
 
     write_json_atomic(&profile_path(data_dir), &profile, true)?;
     Ok(profile)
+}
+
+pub fn recreate_projects_root_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    fs::create_dir_all(&root).map_err(|err| {
+        CommandError::with_path(
+            format!("Couldn't create named folder: {err}"),
+            Some(root.display().to_string()),
+        )
+    })?;
+    sync_projects_in_dir(data_dir)
 }
 
 fn sync_subprojects_for_project(
@@ -398,6 +454,15 @@ fn sync_subprojects_for_project(
                 sp.folder_name = actual_dir.clone();
                 changed = true;
             }
+            let expected_warn = if parse_subproject_folder_name(actual_dir).is_some() {
+                None
+            } else {
+                Some("Folder doesn't follow SubID_Name format".to_string())
+            };
+            if sp.naming_warning != expected_warn {
+                sp.naming_warning = expected_warn;
+                changed = true;
+            }
             if sp.missing {
                 sp.missing = false;
                 sp.last_seen_at = Some(now.to_string());
@@ -411,33 +476,41 @@ fn sync_subprojects_for_project(
         }
     }
 
-    let mut unregistered_valid: Vec<(String, String, String)> = Vec::new();
+    let mut unregistered_valid: Vec<(String, String, String, Option<String>)> = Vec::new();
     for dir_name in &disk_sub_dirs {
         let key = normalize_nfc(dir_name).to_lowercase();
         if matched_disk_subs.contains(&key) {
             continue;
         }
         if let Some((sub_id, display_name)) = parse_subproject_folder_name(dir_name) {
-            unregistered_valid.push((dir_name.clone(), sub_id, display_name));
+            unregistered_valid.push((dir_name.clone(), sub_id, display_name, None));
+        } else {
+            unregistered_valid.push((
+                dir_name.clone(),
+                String::new(),
+                dir_name.clone(),
+                Some("Folder doesn't follow SubID_Name format".to_string()),
+            ));
         }
     }
 
     let mut consumed_unreg: HashSet<usize> = HashSet::new();
-    if went_missing_indices.len() == 1 {
+    if went_missing_indices.len() == 1 && !sub_projects[went_missing_indices[0]].sub_id.is_empty() {
         let m_idx = went_missing_indices[0];
         let target_id_lower = normalize_nfc(&sub_projects[m_idx].sub_id).to_lowercase();
         let matching_unreg: Vec<usize> = unregistered_valid
             .iter()
             .enumerate()
-            .filter(|(_, (_, uid, _))| normalize_nfc(uid).to_lowercase() == target_id_lower)
+            .filter(|(_, (_, uid, _, _))| !uid.is_empty() && normalize_nfc(uid).to_lowercase() == target_id_lower)
             .map(|(i, _)| i)
             .collect();
         if matching_unreg.len() == 1 {
             let u_idx = matching_unreg[0];
-            let (new_folder, _, new_display_name) = &unregistered_valid[u_idx];
+            let (new_folder, _, new_display_name, warn) = &unregistered_valid[u_idx];
             sub_projects[m_idx].folder_name = new_folder.clone();
             sub_projects[m_idx].name = new_display_name.clone();
             sub_projects[m_idx].missing = false;
+            sub_projects[m_idx].naming_warning = warn.clone();
             sub_projects[m_idx].last_seen_at = Some(now.to_string());
             consumed_unreg.insert(u_idx);
             went_missing_indices.clear();
@@ -452,7 +525,9 @@ fn sync_subprojects_for_project(
         }
     }
 
-    for (u_idx, (folder_name, sub_id, display_name)) in unregistered_valid.into_iter().enumerate() {
+    for (u_idx, (folder_name, sub_id, display_name, naming_warning)) in
+        unregistered_valid.into_iter().enumerate()
+    {
         if consumed_unreg.contains(&u_idx) {
             continue;
         }
@@ -464,6 +539,7 @@ fn sync_subprojects_for_project(
             origin: "disk".to_string(),
             last_seen_at: Some(now.to_string()),
             missing: false,
+            naming_warning,
         });
         changed = true;
     }
@@ -486,7 +562,7 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
         });
     };
 
-    let projects_root = user_projects_root(Path::new(&prof.root_folder), &prof.user_name);
+    let projects_root = profile_projects_root(prof);
     let projects_root_str = projects_root.display().to_string();
 
     let disk_proj_dirs = match list_visible_subdirs(&projects_root) {
@@ -520,6 +596,15 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
                 proj.folder_name = actual_dir.clone();
                 changed = true;
             }
+            let expected_warn = if parse_project_folder_name(actual_dir).is_some() {
+                None
+            } else {
+                Some("Folder doesn't follow ID_ABV format".to_string())
+            };
+            if proj.naming_warning != expected_warn {
+                proj.naming_warning = expected_warn;
+                changed = true;
+            }
             if proj.missing {
                 proj.missing = false;
                 proj.last_seen_at = Some(now.clone());
@@ -533,30 +618,37 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
         }
     }
 
-    let mut unregistered_valid: Vec<(String, String, String)> = Vec::new();
+    let mut unregistered_valid: Vec<(String, String, String, Option<String>)> = Vec::new();
     for dir_name in &disk_proj_dirs {
         let key = normalize_nfc(dir_name).to_lowercase();
         if matched_disk_folders.contains(&key) {
             continue;
         }
         if let Some((project_id, abv)) = parse_project_folder_name(dir_name) {
-            unregistered_valid.push((dir_name.clone(), project_id, abv));
+            unregistered_valid.push((dir_name.clone(), project_id, abv, None));
+        } else {
+            unregistered_valid.push((
+                dir_name.clone(),
+                String::new(),
+                String::new(),
+                Some("Folder doesn't follow ID_ABV format".to_string()),
+            ));
         }
     }
 
     let mut consumed_unreg: HashSet<usize> = HashSet::new();
-    if went_missing_indices.len() == 1 {
+    if went_missing_indices.len() == 1 && !registry.projects[went_missing_indices[0]].project_id.is_empty() {
         let m_idx = went_missing_indices[0];
         let target_id_lower = normalize_nfc(&registry.projects[m_idx].project_id).to_lowercase();
         let matching_unreg: Vec<usize> = unregistered_valid
             .iter()
             .enumerate()
-            .filter(|(_, (_, uid, _))| normalize_nfc(uid).to_lowercase() == target_id_lower)
+            .filter(|(_, (_, uid, _, _))| !uid.is_empty() && normalize_nfc(uid).to_lowercase() == target_id_lower)
             .map(|(i, _)| i)
             .collect();
         if matching_unreg.len() == 1 {
             let u_idx = matching_unreg[0];
-            let (new_folder, _, new_abv) = &unregistered_valid[u_idx];
+            let (new_folder, _, new_abv, warn) = &unregistered_valid[u_idx];
             let old_folder = registry.projects[m_idx].folder_name.clone();
             registry.projects[m_idx].folder_name = new_folder.clone();
             if registry.projects[m_idx].origin == "disk" && registry.projects[m_idx].name == old_folder {
@@ -564,6 +656,7 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
             }
             registry.projects[m_idx].abv = new_abv.clone();
             registry.projects[m_idx].missing = false;
+            registry.projects[m_idx].naming_warning = warn.clone();
             registry.projects[m_idx].last_seen_at = Some(now.clone());
             consumed_unreg.insert(u_idx);
             went_missing_indices.clear();
@@ -578,7 +671,9 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
         }
     }
 
-    for (u_idx, (folder_name, project_id, abv)) in unregistered_valid.into_iter().enumerate() {
+    for (u_idx, (folder_name, project_id, abv, naming_warning)) in
+        unregistered_valid.into_iter().enumerate()
+    {
         if consumed_unreg.contains(&u_idx) {
             continue;
         }
@@ -592,6 +687,7 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
             origin: "disk".to_string(),
             last_seen_at: Some(now.clone()),
             missing: false,
+            naming_warning,
             sub_projects: Vec::new(),
         });
         changed = true;
@@ -647,7 +743,7 @@ pub fn create_project_in_dir(
         CommandError::validation(first_msg, errs)
     })?;
 
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let projects_root = profile_projects_root(&profile);
     if !projects_root.exists() {
         fs::create_dir_all(&projects_root).map_err(|err| {
             CommandError::with_path(
@@ -657,16 +753,18 @@ pub fn create_project_in_dir(
         })?;
     }
 
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let sub_folders: Vec<String> = normalized
         .sub_projects
         .iter()
         .map(|sp| sp.folder_name.clone())
         .collect();
 
-    let counts = create_and_verify_subprojects(
+    let counts = create_and_verify_subprojects_with_template(
         &projects_root,
         &normalized.folder_name,
         &sub_folders,
+        &template,
     )?;
 
     let now = Utc::now().to_rfc3339();
@@ -680,6 +778,7 @@ pub fn create_project_in_dir(
         origin: "app".to_string(),
         last_seen_at: Some(now.clone()),
         missing: false,
+        naming_warning: None,
         sub_projects: normalized
             .sub_projects
             .into_iter()
@@ -691,6 +790,7 @@ pub fn create_project_in_dir(
                 origin: "app".to_string(),
                 last_seen_at: Some(now.clone()),
                 missing: false,
+                naming_warning: None,
             })
             .collect(),
     };
@@ -753,12 +853,14 @@ pub fn add_subproject_in_dir(
         CommandError::validation(first_msg, errs)
     })?;
 
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let projects_root = profile_projects_root(&profile);
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let project_folder_name = registry.projects[idx].folder_name.clone();
-    let counts = create_and_verify_subprojects(
+    let counts = create_and_verify_subprojects_with_template(
         &projects_root,
         &project_folder_name,
         std::slice::from_ref(&normalized.folder_name),
+        &template,
     )?;
 
     let now = Utc::now().to_rfc3339();
@@ -770,6 +872,7 @@ pub fn add_subproject_in_dir(
         origin: "app".to_string(),
         last_seen_at: Some(now.clone()),
         missing: false,
+        naming_warning: None,
     };
 
     registry.projects[idx].missing = false;
@@ -835,7 +938,7 @@ pub fn rename_project_in_dir(
 
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
-    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let root = profile_projects_root(&profile);
     let mut registry = load_registry(data_dir)?;
     let idx = registry
         .projects
@@ -884,6 +987,11 @@ pub fn rename_project_in_dir(
 
     registry.projects[idx].project_id = target_id;
     registry.projects[idx].abv = target_abv;
+    registry.projects[idx].naming_warning = if parse_project_folder_name(&new_folder).is_some() {
+        None
+    } else {
+        Some("Folder doesn't follow ID_ABV format".to_string())
+    };
     registry.projects[idx].folder_name = new_folder;
     registry.projects[idx].name = clean_name;
     let updated = registry.projects[idx].clone();
@@ -909,7 +1017,7 @@ pub fn change_project_id_in_dir(
 
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
-    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let root = profile_projects_root(&profile);
     let mut registry = load_registry(data_dir)?;
 
     let idx = registry
@@ -1003,7 +1111,7 @@ pub fn rename_subproject_in_dir(
 
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
-    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let root = profile_projects_root(&profile);
     let mut registry = load_registry(data_dir)?;
     let p_idx = registry
         .projects
@@ -1068,6 +1176,12 @@ pub fn rename_subproject_in_dir(
 
     registry.projects[p_idx].sub_projects[sp_idx].sub_id = sub_id;
     registry.projects[p_idx].sub_projects[sp_idx].name = display_name;
+    registry.projects[p_idx].sub_projects[sp_idx].naming_warning =
+        if parse_subproject_folder_name(&new_folder).is_some() {
+            None
+        } else {
+            Some("Folder doesn't follow SubID_Name format".to_string())
+        };
     registry.projects[p_idx].sub_projects[sp_idx].folder_name = new_folder;
     let updated = registry.projects[p_idx].clone();
     save_registry(data_dir, &registry)?;
@@ -1075,10 +1189,11 @@ pub fn rename_subproject_in_dir(
 }
 
 fn build_project_status(
+    data_dir: &Path,
     project: &ProjectRecord,
     projects_root: &Path,
 ) -> Result<ProjectStatus, CommandError> {
-    let template = load_template().map_err(CommandError::plain)?;
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let project_dir = projects_root.join(&project.folder_name);
     let project_exists = fs::metadata(&project_dir).map(|m| m.is_dir()).unwrap_or(false);
 
@@ -1148,7 +1263,7 @@ pub fn create_missing_folders_in_dir(
         .position(|p| p.uuid == project_uuid)
         .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
 
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let projects_root = profile_projects_root(&profile);
     let project_dir = projects_root.join(&registry.projects[idx].folder_name);
     if !fs::metadata(&project_dir).map(|m| m.is_dir()).unwrap_or(false) {
         return Err(CommandError::with_path(
@@ -1176,8 +1291,9 @@ pub fn create_missing_folders_in_dir(
         ));
     }
 
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let project_folder_name = registry.projects[idx].folder_name.clone();
-    create_and_verify_subprojects(&projects_root, &project_folder_name, &existing_subs)?;
+    create_and_verify_subprojects_with_template(&projects_root, &project_folder_name, &existing_subs, &template)?;
 
     let now = Utc::now().to_rfc3339();
     registry.projects[idx].last_seen_at = Some(now.clone());
@@ -1189,7 +1305,7 @@ pub fn create_missing_folders_in_dir(
     let project_snapshot = registry.projects[idx].clone();
     save_registry(data_dir, &registry)?;
 
-    build_project_status(&project_snapshot, &projects_root)
+    build_project_status(data_dir, &project_snapshot, &projects_root)
 }
 
 pub fn project_status_in_dir(
@@ -1206,8 +1322,8 @@ pub fn project_status_in_dir(
         .find(|p| p.uuid == project_uuid)
         .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
 
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
-    build_project_status(project, &projects_root)
+    let projects_root = profile_projects_root(&profile);
+    build_project_status(data_dir, project, &projects_root)
 }
 
 pub fn project_tree_in_dir(
@@ -1224,7 +1340,7 @@ pub fn project_tree_in_dir(
         .find(|p| p.uuid == project_uuid)
         .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
 
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let projects_root = profile_projects_root(&profile);
     let project_dir = projects_root.join(&project.folder_name);
     read_project_disk_tree(&project_dir, &project.folder_name).map_err(CommandError::from)
 }
@@ -1251,7 +1367,7 @@ pub fn delete_project_in_dir(
     let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
-    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let root = profile_projects_root(&profile);
     let mut registry = load_registry(data_dir)?;
     let idx = registry
         .projects
@@ -1287,7 +1403,7 @@ pub fn delete_subproject_in_dir(
     let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Profile is not configured yet."))?;
-    let root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let root = profile_projects_root(&profile);
     let mut registry = load_registry(data_dir)?;
 
     let p_idx = registry
@@ -1327,4 +1443,154 @@ pub fn delete_subproject_in_dir(
     let updated = registry.projects[p_idx].clone();
     save_registry(data_dir, &registry)?;
     Ok(updated)
+}
+
+pub fn recreate_project_folders_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+) -> Result<ProjectRecord, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
+    let mut registry = load_registry(data_dir)?;
+
+    let idx = registry
+        .projects
+        .iter()
+        .position(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+
+    let project_folder = registry.projects[idx].folder_name.clone();
+    let sub_folders: Vec<String> = registry.projects[idx]
+        .sub_projects
+        .iter()
+        .map(|s| s.folder_name.clone())
+        .collect();
+
+    if sub_folders.is_empty() {
+        fs::create_dir_all(root.join(&project_folder)).map_err(|err| {
+            CommandError::with_path(
+                format!("Couldn't create project folder: {err}"),
+                Some(root.join(&project_folder).display().to_string()),
+            )
+        })?;
+    } else {
+        create_and_verify_subprojects_with_template(&root, &project_folder, &sub_folders, &template)?;
+    }
+
+    let now = Utc::now().to_rfc3339();
+    registry.projects[idx].missing = false;
+    registry.projects[idx].last_seen_at = Some(now.clone());
+    for sp in &mut registry.projects[idx].sub_projects {
+        sp.missing = false;
+        sp.last_seen_at = Some(now.clone());
+    }
+    let updated = registry.projects[idx].clone();
+    save_registry(data_dir, &registry)?;
+    Ok(updated)
+}
+
+pub fn recreate_subproject_folders_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    sub_folder_name: &str,
+) -> Result<ProjectRecord, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
+    let mut registry = load_registry(data_dir)?;
+
+    let p_idx = registry
+        .projects
+        .iter()
+        .position(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+
+    let target_lower = normalize_nfc(sub_folder_name).to_lowercase();
+    let sp_idx = registry.projects[p_idx]
+        .sub_projects
+        .iter()
+        .position(|sp| normalize_nfc(&sp.folder_name).to_lowercase() == target_lower)
+        .ok_or_else(|| CommandError::plain("Sub-project not found in registry."))?;
+
+    let project_folder = registry.projects[p_idx].folder_name.clone();
+    let sub_folder = registry.projects[p_idx].sub_projects[sp_idx].folder_name.clone();
+    create_and_verify_subprojects_with_template(
+        &root,
+        &project_folder,
+        std::slice::from_ref(&sub_folder),
+        &template,
+    )?;
+
+    let now = Utc::now().to_rfc3339();
+    registry.projects[p_idx].missing = false;
+    registry.projects[p_idx].last_seen_at = Some(now.clone());
+    registry.projects[p_idx].sub_projects[sp_idx].missing = false;
+    registry.projects[p_idx].sub_projects[sp_idx].last_seen_at = Some(now);
+    let updated = registry.projects[p_idx].clone();
+    save_registry(data_dir, &registry)?;
+    Ok(updated)
+}
+
+pub fn rename_tree_folder_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    rel_path: &str,
+    new_name: &str,
+) -> Result<PreviewTree, CommandError> {
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    let registry = load_registry(data_dir)?;
+    let project = registry
+        .projects
+        .iter()
+        .find(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+    let project_dir = root.join(&project.folder_name);
+    rename_tree_folder_on_disk(&project_dir, rel_path, new_name)?;
+    read_project_disk_tree(&project_dir, &project.folder_name).map_err(CommandError::from)
+}
+
+pub fn create_tree_folder_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    parent_rel_path: &str,
+    folder_name: &str,
+) -> Result<PreviewTree, CommandError> {
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    let registry = load_registry(data_dir)?;
+    let project = registry
+        .projects
+        .iter()
+        .find(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+    let project_dir = root.join(&project.folder_name);
+    create_tree_folder_on_disk(&project_dir, parent_rel_path, folder_name)?;
+    read_project_disk_tree(&project_dir, &project.folder_name).map_err(CommandError::from)
+}
+
+pub fn delete_tree_folder_in_dir(
+    data_dir: &Path,
+    project_uuid: &str,
+    rel_path: &str,
+) -> Result<PreviewTree, CommandError> {
+    let profile = load_profile(data_dir)?
+        .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
+    let root = profile_projects_root(&profile);
+    let registry = load_registry(data_dir)?;
+    let project = registry
+        .projects
+        .iter()
+        .find(|p| p.uuid == project_uuid)
+        .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
+    let project_dir = root.join(&project.folder_name);
+    delete_tree_folder_on_disk(&project_dir, rel_path)?;
+    read_project_disk_tree(&project_dir, &project.folder_name).map_err(CommandError::from)
 }

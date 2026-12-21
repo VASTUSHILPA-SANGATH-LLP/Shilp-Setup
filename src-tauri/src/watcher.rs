@@ -5,8 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::fs_ops::user_projects_root;
-use crate::storage::load_profile;
+use crate::storage::{load_profile, profile_projects_root};
 
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(300);
 
@@ -95,6 +94,6 @@ pub fn sync_watcher_from_profile(app: &AppHandle) {
     let Ok(Some(profile)) = load_profile(&data_dir) else {
         return;
     };
-    let projects_root = user_projects_root(Path::new(&profile.root_folder), &profile.user_name);
+    let projects_root = profile_projects_root(&profile);
     update_watcher(app, &projects_root);
 }
