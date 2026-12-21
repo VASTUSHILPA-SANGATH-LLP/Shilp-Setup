@@ -22,6 +22,8 @@ import {
   ProjectRecord,
   ProjectStatus,
   projectStatus,
+  recreateProjectFolders,
+  recreateSubprojectFolders,
   removeProject,
   renameProject,
   renameSubproject,
@@ -529,6 +531,54 @@ export function ProjectDetail({
     }
   }
 
+  async function handleRecreateProject() {
+    if (repairBusy) return;
+    setBannerError(null);
+    setInlineSuccess(null);
+    setRepairBusy(true);
+    try {
+      await recreateProjectFolders(project.uuid);
+      await onUpdated();
+      setInlineSuccess(`Created project folder ${project.folderName}.`);
+    } catch (err) {
+      setBannerError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't create project folder.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
+    } finally {
+      setRepairBusy(false);
+    }
+  }
+
+  async function handleRecreateSubproject(folderName: string, name: string) {
+    if (repairBusy) return;
+    setBannerError(null);
+    setInlineSuccess(null);
+    setRepairBusy(true);
+    try {
+      await recreateSubprojectFolders(project.uuid, folderName);
+      await onUpdated();
+      setInlineSuccess(`Created sub-project folder "${name}" (${folderName}).`);
+    } catch (err) {
+      setBannerError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't create sub-project folder.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
+    } finally {
+      setRepairBusy(false);
+    }
+  }
+
   async function handleCreateMissing() {
     if (repairBusy) return;
     setBannerError(null);
@@ -612,11 +662,21 @@ export function ProjectDetail({
             </div>
             <button
               type="button"
-              className="btn btn-secondary detail-missing-remove-btn"
-              onClick={() => setConfirmOpen(true)}
+              className="btn btn-primary detail-missing-remove-btn"
+              disabled={repairBusy}
+              onClick={() => void handleRecreateProject()}
             >
-              Remove from list
+              {repairBusy ? "Creating..." : "Create"}
             </button>
+          </div>
+        )}
+
+        {project.namingWarning && !projectIsMissing && (
+          <div className="naming-warning-banner" role="status">
+            <AlertTriangle size={14} className="error-banner-icon" />
+            <span>
+              {project.namingWarning}. Click the pencil icons below to set ID &amp; Abbreviation.
+            </span>
           </div>
         )}
 
@@ -678,9 +738,6 @@ export function ProjectDetail({
           ) : (
             <div className="detail-title-group">
               <h1 className="screen-title">{project.name}</h1>
-              {project.origin === "disk" && (
-                <span className="origin-badge">Added from folder</span>
-              )}
               <div className="detail-actions-menu-wrap" ref={menuRef}>
                 <button
                   type="button"
@@ -1079,16 +1136,11 @@ export function ProjectDetail({
             <span>ID</span>
             <span>Name</span>
             <span>Folder</span>
-            <span className="detail-subprojects-header-count">Folders</span>
             <span aria-hidden="true" />
           </div>
           {project.subProjects.map((sp) => {
             const counts = statusByFolder.get(sp.folderName);
             const spMissingFolder = Boolean(sp.missing || counts?.missing);
-            const spIncomplete =
-              counts !== undefined &&
-              !spMissingFolder &&
-              counts.existing < counts.expected;
             const isEditing = editingSubFolder === sp.folderName;
             const rowRenameErr = isEditing
               ? subRenameServerError ??
@@ -1183,36 +1235,33 @@ export function ProjectDetail({
                   </form>
                 ) : (
                   <>
-                    <span>{sp.name}</span>
-                    <span className="detail-sub-folder" title={sp.folderName}>
-                      {sp.folderName}
+                    <span className="detail-sub-name-cell">
+                      <span>{sp.name}</span>
+                      {sp.namingWarning && (
+                        <span className="naming-warning-pill" title={sp.namingWarning}>
+                          !
+                        </span>
+                      )}
                     </span>
                     <span
-                      className={`detail-sub-count${spMissingFolder || spIncomplete ? " is-danger" : ""}`}
+                      className={`detail-sub-folder${spMissingFolder ? " is-danger" : ""}`}
+                      title={spMissingFolder ? "Can't find folder" : sp.folderName}
                     >
-                      {counts ? (
-                        spMissingFolder ? (
-                          "Can't find folder"
-                        ) : (
-                          <>
-                            {counts.existing} of {counts.expected}
-                            {counts.extra > 0 && (
-                              <span className="count-extra">
-                                {" "}
-                                · {counts.extra} extra
-                              </span>
-                            )}
-                          </>
-                        )
-                      ) : sp.missing ? (
-                        "Can't find folder"
-                      ) : (
-                        "—"
-                      )}
+                      {spMissingFolder ? "Can't find folder" : sp.folderName}
                     </span>
                   </>
                 )}
                 <div className="detail-row-actions">
+                  {spMissingFolder && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-inline-create"
+                      disabled={repairBusy}
+                      onClick={() => void handleRecreateSubproject(sp.folderName, sp.name)}
+                    >
+                      Create
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-row-rename"
