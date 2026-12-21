@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { AlertCircle, ChevronDown, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
 import { ProjectRecord } from "../lib/api";
 
 interface SidebarProps {
@@ -8,6 +16,7 @@ interface SidebarProps {
   isNewProjectOpen: boolean;
   onSelectProject: (uuid: string) => void;
   onOpenNewProject: () => void;
+  onOpenSettings: () => void;
   onRefresh: () => void;
 }
 
@@ -17,6 +26,7 @@ export function Sidebar({
   isNewProjectOpen,
   onSelectProject,
   onOpenNewProject,
+  onOpenSettings,
   onRefresh,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -30,15 +40,26 @@ export function Sidebar({
       <div className="sidebar-drag-space" data-tauri-drag-region />
       <div className="sidebar-header-row">
         <div className="sidebar-label">Projects</div>
-        <button
-          type="button"
-          className="sidebar-refresh-btn"
-          aria-label="Sync folders"
-          title="Sync folders"
-          onClick={onRefresh}
-        >
-          <RefreshCw size={13} />
-        </button>
+        <div className="sidebar-header-actions">
+          <button
+            type="button"
+            className="sidebar-refresh-btn"
+            aria-label="Workspace settings"
+            title="Settings (Named Folder & Template)"
+            onClick={onOpenSettings}
+          >
+            <Settings size={13} />
+          </button>
+          <button
+            type="button"
+            className="sidebar-refresh-btn"
+            aria-label="Sync folders"
+            title="Sync folders"
+            onClick={onRefresh}
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
       </div>
 
       <div className="sidebar-list">
@@ -92,13 +113,19 @@ export function Sidebar({
                       >
                         {project.name}
                       </span>
-                      {project.missing && (
+                      {project.missing ? (
                         <AlertCircle
                           size={12}
                           className="sidebar-missing-icon"
                           aria-label="Can't find folder"
                         />
-                      )}
+                      ) : project.namingWarning ? (
+                        <AlertTriangle
+                          size={12}
+                          className="sidebar-warn-icon"
+                          aria-label={project.namingWarning}
+                        />
+                      ) : null}
                     </span>
                     <span
                       className={`sidebar-project-folder${
@@ -127,11 +154,11 @@ export function Sidebar({
                         }`}
                         title={
                           sp.missing
-                            ? `${sp.subId} ${sp.name} (Can't find folder)`
-                            : `${sp.subId} ${sp.name}`
+                            ? `${sp.subId ? `${sp.subId} ` : ""}${sp.name} (Can't find folder)`
+                            : `${sp.subId ? `${sp.subId} ` : ""}${sp.name}`
                         }
                       >
-                        {sp.subId} {sp.name}
+                        {sp.subId ? `${sp.subId} ` : ""}{sp.name}
                       </div>
                     ))}
                   </div>

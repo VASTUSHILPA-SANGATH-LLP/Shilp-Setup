@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import "./App.css";
 import { EmptyState } from "./components/EmptyState";
 import { FirstLaunch } from "./components/FirstLaunch";
@@ -8,12 +9,16 @@ import { NewProject } from "./components/NewProject";
 import { ProjectCreated } from "./components/ProjectCreated";
 import { ProjectDetail } from "./components/ProjectDetail";
 import { Sidebar } from "./components/Sidebar";
+import { SettingsModal } from "./components/SettingsModal";
+import { TemplateModal } from "./components/TemplateModal";
 import {
   AppState,
   CommandError,
   CreateProjectResult,
   getState,
   isCommandError,
+  recreateProjectsRoot,
+  saveProfile,
 } from "./lib/api";
 
 type ViewState =
@@ -28,6 +33,8 @@ function App() {
   const [view, setView] = useState<ViewState>({ kind: "empty" });
   const [lastProjectUuid, setLastProjectUuid] = useState<string | null>(null);
   const [syncTick, setSyncTick] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
   const refreshState = useCallback(
     async (initial = false): Promise<AppState | null> => {
@@ -151,6 +158,35 @@ function App() {
       ? appState.projects.find((p) => p.uuid === selectedProjectUuid) ?? null
       : null;
 
+  async function handleChangeNamedFolder() {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Select Named Folder for your projects",
+      });
+      if (typeof selected === "string" && selected.length > 0) {
+        await saveProfile("", selected, true, false);
+        await refreshState(true);
+      }
+    } catch (err) {
+      if (isCommandError(err)) {
+        setLoadError(err);
+      }
+    }
+  }
+
+  async function handleRecreateNamedFolder() {
+    try {
+      await recreateProjectsRoot();
+      await refreshState(true);
+    } catch (err) {
+      if (isCommandError(err)) {
+        setLoadError(err);
+      }
+    }
+  }
+
   return (
     <div className="main-layout">
       <Sidebar
@@ -167,6 +203,7 @@ function App() {
           }
           setView({ kind: "new" });
         }}
+        onOpenSettings={() => setSettingsOpen(true)}
         onRefresh={() => {
           void refreshState(false);
         }}
@@ -177,7 +214,25 @@ function App() {
         {appState.syncWarning && (
           <div className="sync-warning-strip" role="status">
             <AlertTriangle size={14} className="error-banner-icon" />
-            <span>{appState.syncWarning}</span>
+            <span className="sync-warning-text">{appState.syncWarning}</span>
+            {appState.rootUnavailable && (
+              <div className="sync-warning-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary sync-warning-btn"
+                  onClick={() => void handleChangeNamedFolder()}
+                >
+                  Select folder
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary sync-warning-btn"
+                  onClick={() => void handleRecreateNamedFolder()}
+                >
+                  Create folder
+                </button>
+              </div>
+            )}
           </div>
         )}
         {view.kind === "new" ? (
@@ -230,6 +285,24 @@ function App() {
           <EmptyState onNewProject={() => setView({ kind: "new" })} />
         )}
       </main>
+
+      {settingsOpen && (
+        <SettingsModal
+          namedFolderPath={appState.projectsRoot}
+          onChangeNamedFolder={() => void handleChangeNamedFolder()}
+          onOpenTemplateModal={() => setTemplateModalOpen(true)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {templateModalOpen && (
+        <TemplateModal
+          onClose={() => setTemplateModalOpen(false)}
+          onSaved={() => {
+            void refreshState(false);
+          }}
+        />
+      )}
     </div>
   );
 }
