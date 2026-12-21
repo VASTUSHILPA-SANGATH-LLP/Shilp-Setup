@@ -23,6 +23,8 @@ fn profile_and_registry_persistence_and_bak_recovery() {
         data_dir.path(),
         "Rahul Sharma",
         &workspace.path().display().to_string(),
+        Some(false),
+        Some(false),
     )
     .expect("save profile");
     assert_eq!(profile.user_name, "Rahul Sharma");
@@ -89,6 +91,8 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
         data_dir.path(),
         "Rahul",
         &workspace.path().display().to_string(),
+        Some(false),
+        Some(false),
     )
     .expect("save profile");
 
@@ -173,6 +177,8 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
         data_dir.path(),
         "Rahul",
         &workspace.path().display().to_string(),
+        Some(false),
+        Some(false),
     )
     .expect("save profile");
 
@@ -218,7 +224,13 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
     assert!(!discovered.missing);
 
     // Rename discovered project display name without touching disk folder
-    let renamed_proj = rename_project_in_dir(data_dir.path(), &discovered.uuid, "civic center")
+    let renamed_proj = rename_project_in_dir(
+        data_dir.path(),
+        &discovered.uuid,
+        "civic center",
+        None,
+        None,
+    )
         .expect("rename");
     assert_eq!(renamed_proj.name, "Civic Center");
     assert_eq!(renamed_proj.folder_name, "2050_XYZ");
