@@ -41,6 +41,8 @@
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text);
   background-color: var(--bg);
   font-synthesis: none;
@@ -114,34 +116,32 @@ html[data-platform="macos"] .sidebar {
   }
 }
 
-.sidebar-list::-webkit-scrollbar,
-.new-project-scroll::-webkit-scrollbar,
-.preview-tree-scroll::-webkit-scrollbar,
-.detail-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-.sidebar-list::-webkit-scrollbar-track,
-.new-project-scroll::-webkit-scrollbar-track,
-.preview-tree-scroll::-webkit-scrollbar-track,
-.detail-scroll::-webkit-scrollbar-track {
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.sidebar-list::-webkit-scrollbar-thumb,
-.new-project-scroll::-webkit-scrollbar-thumb,
-.preview-tree-scroll::-webkit-scrollbar-thumb,
-.detail-scroll::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-  border-radius: 4px;
-  white-space: nowrap;
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
-.sidebar-list::-webkit-scrollbar-thumb:hover,
-.new-project-scroll::-webkit-scrollbar-thumb:hover,
-.preview-tree-scroll::-webkit-scrollbar-thumb:hover,
-.detail-scroll::-webkit-scrollbar-thumb:hover {
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover);
 }
 
@@ -229,6 +229,8 @@ html[data-platform="macos"] .sidebar {
   margin: 4px 0 0 0;
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 400;
   color: var(--text-secondary);
 }
@@ -290,6 +292,8 @@ html[data-platform="macos"] .sidebar {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 400;
   color: var(--text);
   background-color: var(--field-bg);
@@ -337,6 +341,8 @@ html[data-platform="macos"] .sidebar {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 500;
   border-radius: var(--radius-control);
   border: 1px solid transparent;
@@ -449,6 +455,8 @@ html[data-platform="macos"] .sidebar {
   margin: 0 0 12px 0;
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text);
 }
 
@@ -751,6 +759,8 @@ html[data-platform="macos"] .sidebar-drag-space {
   margin: 8px 0 20px 0;
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-secondary);
   max-width: 340px;
 }
@@ -1147,6 +1157,8 @@ html[data-platform="macos"] .sidebar-drag-space {
   margin: 8px 0 24px 0;
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
@@ -1385,6 +1397,8 @@ html[data-platform="macos"] .sidebar-drag-space {
 .info-value {
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -1394,6 +1408,8 @@ html[data-platform="macos"] .sidebar-drag-space {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .info-value.is-danger {
@@ -1484,7 +1500,7 @@ html[data-platform="macos"] .sidebar-drag-space {
 
 .detail-subprojects-header {
   display: grid;
-  grid-template-columns: 76px minmax(110px, 1fr) minmax(130px, 1.1fr) auto 56px;
+  grid-template-columns: 56px minmax(90px, 1fr) minmax(110px, 1.2fr) auto;
   gap: 12px;
   align-items: center;
   height: 28px;
@@ -1502,7 +1518,7 @@ html[data-platform="macos"] .sidebar-drag-space {
 
 .detail-subproject-row {
   display: grid;
-  grid-template-columns: 76px minmax(110px, 1fr) minmax(130px, 1.1fr) auto 56px;
+  grid-template-columns: 56px minmax(90px, 1fr) minmax(110px, 1.2fr) auto;
   gap: 12px;
   align-items: center;
   min-height: 36px;
@@ -1510,10 +1526,12 @@ html[data-platform="macos"] .sidebar-drag-space {
   border-bottom: 1px solid var(--border);
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sub-rename-form {
-  grid-column: 2 / 5;
+  grid-column: 2 / 4;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1789,6 +1807,8 @@ html[data-platform="macos"] .sidebar-drag-space {
   margin: 0 0 20px 0;
   font-size: 13px;
   line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--text-secondary);
 }
 
@@ -1824,7 +1844,7 @@ html[data-platform="macos"] .sidebar-drag-space {
 
 .detail-subprojects-header,
 .detail-subproject-row {
-  min-width: 440px;
+  min-width: 360px;
 }
 
 @media (max-width: 900px) {
@@ -1873,4 +1893,309 @@ html[data-platform="macos"] .sidebar-drag-space {
     grid-template-columns: repeat(2, 1fr);
     gap: 12px 16px;
   }
+}
+
+/* ══ Named Folder, Loose Sync, Editable Tree & Template Modal ════ */
+.first-launch-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sidebar-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.settings-modal-card {
+  width: 440px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  text-align: left;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-section-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 16px;
+}
+
+.sidebar-warn-icon {
+  color: #e09f3e;
+  flex-shrink: 0;
+}
+
+.sync-warning-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sync-warning-text {
+  flex: 1;
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
+
+.sync-warning-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sync-warning-btn,
+.btn-primary.sync-warning-btn,
+.btn-primary.detail-missing-remove-btn {
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.naming-warning-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-control);
+  background-color: rgba(224, 159, 62, 0.12);
+  border: 1px solid rgba(224, 159, 62, 0.32);
+  color: #e09f3e;
+  font-size: 12px;
+}
+
+.detail-sub-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.naming-warning-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background-color: rgba(224, 159, 62, 0.18);
+  color: #e09f3e;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.btn-inline-create {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.tree-node-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+.tree-node-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.tree-node-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-node-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tree-node-row:hover .tree-node-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-node-actions {
+  display: inline-flex;
+}
+
+.tree-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.tree-action-btn:hover {
+  background-color: var(--btn-secondary-hover);
+  color: var(--text);
+}
+
+.tree-action-btn.is-danger:hover {
+  color: var(--danger);
+}
+
+.tree-inline-edit,
+.tree-inline-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+  margin: 2px 0;
+}
+
+.tree-inline-input {
+  height: 24px;
+  font-size: 12px;
+  padding: 0 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tree-inline-btn {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.template-modal-card {
+  width: 520px;
+  max-width: 92vw;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.template-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.template-modal-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.template-modal-add-top {
+  display: flex;
+  gap: 8px;
+}
+
+.template-modal-scroll {
+  flex: 1;
+  min-height: 220px;
+  max-height: 380px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 6px 0;
+  background-color: var(--bg);
+}
+
+.tpl-node-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-right: 8px;
+}
+
+.tpl-node-row:hover {
+  background-color: var(--bg-raised);
+}
+
+.tpl-node-name {
+  flex: 1;
+  font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tpl-inline-edit,
+.tpl-inline-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  padding-right: 8px;
+  margin: 2px 0;
+}
+
+.tpl-inline-input {
+  height: 24px;
+  font-size: 12px;
+  padding: 0 6px;
+  flex: 1;
+}
+
+.template-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.template-modal-footer-right {
+  display: flex;
+  gap: 8px;
 }
