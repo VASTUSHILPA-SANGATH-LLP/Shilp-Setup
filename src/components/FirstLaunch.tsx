@@ -1,8 +1,7 @@
-import { FormEvent, useRef, useState } from "react";
-import { AlertTriangle, Folder } from "lucide-react";
+import { FormEvent, useState } from "react";
+import { AlertTriangle, Folder, FolderPlus } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CommandError, isCommandError, Profile, saveProfile } from "../lib/api";
-import { validateUserName } from "../lib/validation";
 
 interface FirstLaunchProps {
   onComplete: (profile: Profile) => void | Promise<void>;
@@ -16,23 +15,12 @@ function middleTruncate(text: string, maxLen = 44): string {
 }
 
 export function FirstLaunch({ onComplete }: FirstLaunchProps) {
-  const [step, setStep] = useState<1 | 2>(1);
-  const [userName, setUserName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  const [nameError, setNameError] = useState<string | null>(null);
-
-  const [rootFolder, setRootFolder] = useState("");
+  const [mode, setMode] = useState<"existing" | "create">("existing");
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<CommandError | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const nameInputRef = useRef<HTMLInputElement>(null);
-  const getStartedBtnRef = useRef<HTMLButtonElement>(null);
-
-  function handleNameBlur() {
-    setNameTouched(true);
-    setNameError(validateUserName(userName));
-  }
 
   async function handleChooseFolder() {
     setBannerError(null);
@@ -41,13 +29,13 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
       const selected = await open({
         directory: true,
         multiple: false,
-        title: "Choose where to keep your projects",
+        title:
+          mode === "existing"
+            ? "Select your Named Folder"
+            : "Select where to create your new Named Folder",
       });
       if (typeof selected === "string" && selected.length > 0) {
-        setRootFolder(selected);
-        requestAnimationFrame(() => {
-          getStartedBtnRef.current?.focus();
-        });
+        setSelectedFolder(selected);
       }
     } catch (err) {
       setBannerError({
@@ -61,28 +49,39 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setBannerError(null);
+    setFolderError(null);
 
-    if (step === 1) {
-      const err = validateUserName(userName);
-      setNameTouched(true);
-      setNameError(err);
-      if (err) {
-        nameInputRef.current?.focus();
-        return;
-      }
-      setStep(2);
+    if (!selectedFolder.trim()) {
+      setFolderError(
+        mode === "existing"
+          ? "Select a folder first."
+          : "Choose a parent folder first.",
+      );
       return;
     }
 
-    if (!rootFolder.trim()) {
-      setFolderError("Choose a root folder.");
-      return;
+    let targetPath = selectedFolder.trim();
+    let displayName = "";
+    if (mode === "create") {
+      const cleanNew = newFolderName.trim();
+      if (!cleanNew || /[/\\:]/.test(cleanNew)) {
+        setFolderError("Enter a valid folder name (no slashes or colons).");
+        return;
+      }
+      const sep = targetPath.includes("\\") ? "\\" : "/";
+      targetPath = `${targetPath.replace(/[/\\]+$/, "")}${sep}${cleanNew}`;
+      displayName = cleanNew;
     }
 
     if (submitting) return;
     setSubmitting(true);
     try {
-      const profile = await saveProfile(userName, rootFolder);
+      const profile = await saveProfile(
+        displayName,
+        targetPath,
+        true,
+        mode === "create",
+      );
       await onComplete(profile);
     } catch (err) {
       if (isCommandError(err)) {
@@ -90,7 +89,7 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
       } else {
         setBannerError({
           message: "Couldn't finish setup. Check folder permissions and try again.",
-          path: rootFolder,
+          path: targetPath,
           fieldErrors: [],
         });
       }
@@ -110,9 +109,7 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
           </div>
           <h1 className="first-launch-title">Welcome to Shilp Setup</h1>
           <p className="first-launch-subtitle">
-            {step === 1
-              ? "Set up your local workspace profile"
-              : "Choose where to keep your projects"}
+            Select an existing Named Folder or create a new one for your projects
           </p>
         </div>
 
@@ -128,78 +125,80 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate>
-          {step === 1 ? (
-            <>
-              <div className="field-group field-group-tight">
-                <label className="field-label" htmlFor="user-name-input">
-                  Your name
-                </label>
-                <input
-                  ref={nameInputRef}
-                  id="user-name-input"
-                  className={`text-input${nameError ? " has-error" : ""}`}
-                  type="text"
-                  value={userName}
-                  placeholder="e.g. Rahul Sharma"
-                  autoFocus
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setUserName(next);
-                    if (nameTouched) {
-                      setNameError(validateUserName(next));
-                    }
-                  }}
-                  onBlur={handleNameBlur}
-                />
-                {nameError && <span className="field-error">{nameError}</span>}
-              </div>
-              <div className="first-launch-actions">
-                <button type="submit" className="btn btn-primary btn-lg">
-                  Continue
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="field-group field-group-tight" style={{ gap: 12 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-lg"
-                  style={{ width: "100%" }}
-                  onClick={handleChooseFolder}
-                >
-                  <Folder size={14} />
-                  Choose folder
-                </button>
-                {rootFolder && (
-                  <p className="path-preview" title={rootFolder}>
-                    {middleTruncate(rootFolder)}
-                  </p>
-                )}
-                {folderError && <span className="field-error">{folderError}</span>}
-              </div>
-              <div className="first-launch-actions">
-                <button
-                  ref={getStartedBtnRef}
-                  type="submit"
-                  className="btn btn-primary btn-lg"
-                >
-                  Get started
-                </button>
-              </div>
-            </>
-          )}
-        </form>
-      </div>
+        <form className="first-launch-form" onSubmit={handleSubmit} noValidate>
+          <div className="first-launch-mode-tabs">
+            <button
+              type="button"
+              className={`btn ${mode === "existing" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => {
+                setMode("existing");
+                setFolderError(null);
+              }}
+            >
+              <Folder size={14} />
+              Select Folder
+            </button>
+            <button
+              type="button"
+              className={`btn ${mode === "create" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => {
+                setMode("create");
+                setFolderError(null);
+              }}
+            >
+              <FolderPlus size={14} />
+              Create New
+            </button>
+          </div>
 
-      <div className="step-dots" aria-hidden="true">
-        <span className={`step-dot${step === 1 ? " is-active" : ""}`} />
-        <span className={`step-dot${step === 2 ? " is-active" : ""}`} />
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={handleChooseFolder}
+          >
+            <Folder size={14} />
+            {mode === "existing" ? "Choose Named Folder" : "Choose Location"}
+          </button>
+
+          {selectedFolder && (
+            <div className="path-box" title={selectedFolder}>
+              {middleTruncate(selectedFolder)}
+            </div>
+          )}
+
+          {mode === "create" && (
+            <div className="field-group">
+              <label htmlFor="new-named-folder" className="field-label">
+                New folder name
+              </label>
+              <input
+                id="new-named-folder"
+                type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                className={`text-input${folderError ? " has-error" : ""}`}
+                placeholder="e.g. Studio Projects"
+                value={newFolderName}
+                onChange={(e) => {
+                  setNewFolderName(e.target.value);
+                  setFolderError(null);
+                }}
+              />
+            </div>
+          )}
+
+          {folderError && <span className="field-error">{folderError}</span>}
+
+          <button
+            type="submit"
+            className="btn btn-primary btn-full btn-first-launch-action"
+            disabled={submitting}
+          >
+            {submitting ? "Setting up..." : "Get started"}
+          </button>
+        </form>
       </div>
     </main>
   );
