@@ -45,7 +45,7 @@ fn profile_and_registry_persistence_and_bak_recovery() {
         },
     )
     .expect("create project 1");
-    assert_eq!(p1.counts.verified, 51);
+    assert_eq!(p1.counts.verified, 71);
 
     // Create second project so registry.json.bak is populated with [p1]
     let p2 = create_project_in_dir(
@@ -61,7 +61,7 @@ fn profile_and_registry_persistence_and_bak_recovery() {
         },
     )
     .expect("create project 2");
-    assert_eq!(p2.counts.verified, 51);
+    assert_eq!(p2.counts.verified, 71);
 
     let reg_file = registry_path(data_dir.path());
     let bak_file = reg_file.with_file_name("registry.json.bak");
@@ -96,7 +96,7 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
     )
     .expect("save profile");
 
-    // Pre-create an existing project folder on disk with a user file before adding it to Shilp Setup
+    // Pre-create an existing project folder on disk -> create_project must block silent collision
     let pre_existing_file = workspace
         .path()
         .join("Rahul")
@@ -108,7 +108,7 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
     fs::create_dir_all(pre_existing_file.parent().unwrap()).expect("precreate dir");
     fs::write(&pre_existing_file, b"keep-me").expect("precreate file");
 
-    let created = create_project_in_dir(
+    let dup_err = create_project_in_dir(
         data_dir.path(),
         CreateProjectInput {
             project_id: "2041".to_string(),
@@ -120,9 +120,25 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
             }],
         },
     )
-    .expect("adopt existing project folder cleanly");
-    assert_eq!(created.counts.verified, 51);
+    .expect_err("must reject colliding project folder on disk");
+    assert!(dup_err.message.contains("already exists"));
     assert_eq!(fs::read(&pre_existing_file).expect("read"), b"keep-me");
+
+    // Create a clean new project 2042_MRH
+    let created = create_project_in_dir(
+        data_dir.path(),
+        CreateProjectInput {
+            project_id: "2042".to_string(),
+            name: "Marina Heights".to_string(),
+            abv: "MRH".to_string(),
+            sub_projects: vec![SubProjectInput {
+                sub_id: "101".to_string(),
+                name: "Tower A".to_string(),
+            }],
+        },
+    )
+    .expect("create clean project");
+    assert_eq!(created.counts.verified, 71);
 
     // Add second sub-project later
     let added = add_subproject_in_dir(
@@ -132,27 +148,27 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
         "tower b",
     )
     .expect("add subproject");
-    assert_eq!(added.counts.verified, 51);
+    assert_eq!(added.counts.verified, 71);
     assert_eq!(added.project.sub_projects.len(), 2);
 
     let status = project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
-    assert_eq!(status.total_expected, 102);
-    assert_eq!(status.total_existing, 102);
+    assert_eq!(status.total_expected, 142);
+    assert_eq!(status.total_existing, 142);
 
     // Delete one leaf folder externally -> status reflects missing folder
     let scan_dir = workspace
         .path()
         .join("Rahul")
         .join("projects")
-        .join("2041_MRH")
+        .join("2042_MRH")
         .join("102_Tower_B")
         .join("05_Other")
         .join("07_Scans");
     fs::remove_dir(&scan_dir).expect("remove one leaf for status check");
     let status_after_delete =
         project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
-    assert_eq!(status_after_delete.total_expected, 102);
-    assert_eq!(status_after_delete.total_existing, 101);
+    assert_eq!(status_after_delete.total_expected, 142);
+    assert_eq!(status_after_delete.total_existing, 141);
 
     // remove_project removes from registry only and leaves all disk folders and files untouched
     let remaining =
@@ -211,7 +227,14 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
 
     let synced_1 = sync_projects_in_dir(data_dir.path()).expect("sync 1");
     assert!(!synced_1.root_unavailable);
-    assert_eq!(synced_1.projects.len(), 2);
+    // 2041_MRH + 2050_XYZ + loose folder Notes (with naming warning)
+    assert_eq!(synced_1.projects.len(), 3);
+    let loose_notes = synced_1
+        .projects
+        .iter()
+        .find(|p| p.folder_name == "Notes")
+        .expect("discovered loose Notes");
+    assert!(loose_notes.naming_warning.is_some());
     let discovered = synced_1
         .projects
         .iter()
@@ -261,7 +284,7 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
 
     let status_extra = project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
     assert_eq!(status_extra.total_extra, 3);
-    assert_eq!(status_extra.sub_projects[0].existing, 51);
+    assert_eq!(status_extra.sub_projects[0].existing, 71);
     assert_eq!(status_extra.sub_projects[0].extra, 3);
 
     // 4. Delete template folder & repair cleanly without disturbing extra folders
@@ -269,10 +292,10 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
     fs::remove_dir(&scan_dir).expect("delete template leaf");
     let status_missing_leaf =
         project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status missing leaf");
-    assert_eq!(status_missing_leaf.sub_projects[0].existing, 50);
+    assert_eq!(status_missing_leaf.sub_projects[0].existing, 70);
     let repaired = create_missing_folders_in_dir(data_dir.path(), &created.project.uuid)
         .expect("repair missing folders");
-    assert_eq!(repaired.sub_projects[0].existing, 51);
+    assert_eq!(repaired.sub_projects[0].existing, 71);
     assert!(sub_101_dir.join("Extra_One").is_dir());
 
     // 5. Folder rename detection: 2041_MRH -> 2041_MRX keeps saved name & createdAt
@@ -305,11 +328,157 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
     let unavailable = sync_projects_in_dir(data_dir.path()).expect("sync unavailable");
     assert!(unavailable.root_unavailable);
     assert!(unavailable.sync_warning.is_some());
-    assert_eq!(unavailable.projects.len(), 2);
+    assert_eq!(unavailable.projects.len(), 3);
     let still_ok = unavailable
         .projects
         .iter()
         .find(|p| p.uuid == created.project.uuid)
         .expect("2041 still present");
     assert!(!still_ok.missing);
+}
+
+#[test]
+fn loose_folder_rename_never_corrupts_disk_folder_and_workspace_switch_resets_registry() {
+    let data_dir = tempdir().expect("temp data_dir");
+    let ws1 = tempdir().expect("ws1");
+    let ws2 = tempdir().expect("ws2");
+
+    save_profile_to_dir(
+        data_dir.path(),
+        "",
+        &ws1.path().display().to_string(),
+        Some(true),
+        Some(false),
+    )
+    .expect("save direct root");
+
+    // Create a loose non-ID_ABV folder on disk
+    let loose_dir = ws1.path().join("StudioProjects");
+    fs::create_dir_all(&loose_dir).expect("mkdir loose");
+
+    let synced = sync_projects_in_dir(data_dir.path()).expect("sync loose");
+    assert_eq!(synced.projects.len(), 1);
+    let loose = &synced.projects[0];
+    assert_eq!(loose.folder_name, "StudioProjects");
+    assert!(loose.naming_warning.is_some());
+
+    // 1. Renaming display name only must NOT touch disk folder (previously renamed to "_")
+    let renamed = rename_project_in_dir(data_dir.path(), &loose.uuid, "Studio Archive", None, None)
+        .expect("rename display name");
+    assert_eq!(renamed.name, "Studio Archive");
+    assert_eq!(renamed.folder_name, "StudioProjects");
+    assert!(loose_dir.is_dir());
+
+    // 2. Setting only projectId when abv is empty must NOT rename disk folder to "2041_"
+    let with_id = rename_project_in_dir(
+        data_dir.path(),
+        &loose.uuid,
+        "Studio Archive",
+        Some("2041"),
+        None,
+    )
+    .expect("set projectId");
+    assert_eq!(with_id.project_id, "2041");
+    assert_eq!(with_id.folder_name, "StudioProjects");
+    assert!(loose_dir.is_dir());
+
+    // 3. Setting abv now completes ID_ABV and renames cleanly to 2041_ARC
+    let complete = rename_project_in_dir(
+        data_dir.path(),
+        &loose.uuid,
+        "Studio Archive",
+        None,
+        Some("ARC"),
+    )
+    .expect("set abv");
+    assert_eq!(complete.folder_name, "2041_ARC");
+    assert!(complete.naming_warning.is_none());
+    assert!(ws1.path().join("2041_ARC").is_dir());
+    assert!(!loose_dir.exists());
+
+    // 4. Switching Named Folder to ws2 resets registry so ws1 projects don't appear missing
+    save_profile_to_dir(
+        data_dir.path(),
+        "",
+        &ws2.path().display().to_string(),
+        Some(true),
+        Some(false),
+    )
+    .expect("switch workspace");
+    let after_switch = sync_projects_in_dir(data_dir.path()).expect("sync ws2");
+    assert!(after_switch.projects.is_empty());
+}
+
+#[test]
+fn custom_template_rejects_invalid_and_duplicate_nodes_and_drives_preview() {
+    use shilp_setup_lib::fs_ops::build_preview_with_template;
+    use shilp_setup_lib::template::{
+        load_template_for_data_dir, save_custom_template, TemplateNode,
+    };
+
+    let data_dir = tempdir().expect("temp data_dir");
+
+    // Empty template rejected
+    assert!(save_custom_template(data_dir.path(), vec![]).is_err());
+
+    // Windows-illegal char rejected
+    assert!(save_custom_template(
+        data_dir.path(),
+        vec![TemplateNode {
+            name: "01:Renders?".to_string(),
+            children: vec![],
+        }],
+    )
+    .is_err());
+
+    // Duplicate siblings after normalization rejected ("my renders" vs "My_Renders")
+    assert!(save_custom_template(
+        data_dir.path(),
+        vec![
+            TemplateNode {
+                name: "my renders".to_string(),
+                children: vec![],
+            },
+            TemplateNode {
+                name: "My_Renders".to_string(),
+                children: vec![],
+            },
+        ],
+    )
+    .is_err());
+
+    // Valid custom template persists and feeds build_preview_with_template
+    let saved = save_custom_template(
+        data_dir.path(),
+        vec![TemplateNode {
+            name: "01_Models".to_string(),
+            children: vec![TemplateNode {
+                name: "BIM".to_string(),
+                children: vec![],
+            }],
+        }],
+    )
+    .expect("save custom template");
+    assert_eq!(saved.len(), 1);
+
+    let loaded = load_template_for_data_dir(data_dir.path()).expect("load custom");
+    let preview_input = CreateProjectInput {
+        project_id: "2041".to_string(),
+        name: "Marina Heights".to_string(),
+        abv: "MRH".to_string(),
+        sub_projects: vec![
+            SubProjectInput {
+                sub_id: "101".to_string(),
+                name: "Tower A".to_string(),
+            },
+            SubProjectInput {
+                sub_id: "102".to_string(),
+                name: "Tower B".to_string(),
+            },
+        ],
+    };
+    let preview = build_preview_with_template(&preview_input, &loaded);
+    // 2 subprojects * (1 subproject root + 2 template nodes) = 6 folders
+    assert_eq!(preview.total_folders, 6);
+    assert_eq!(preview.root.children[0].children[0].name, "01_Models");
 }

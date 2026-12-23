@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::fs_ops::{
     check_subproject_status, create_and_verify_subprojects_with_template, create_tree_folder_on_disk,
-    delete_tree_folder_on_disk, list_visible_subdirs, read_project_disk_tree,
-    rename_tree_folder_on_disk, user_projects_root, verify_root_writable, CreationCounts, FsOpError,
-    PreviewTree,
+    delete_tree_folder_on_disk, list_visible_subdirs, move_to_trash_or_delete,
+    read_project_disk_tree, rename_dir_safe, rename_tree_folder_on_disk, user_projects_root,
+    verify_root_writable, CreationCounts, FsOpError, PreviewTree,
 };
 use crate::template::load_template_for_data_dir;
 use crate::validation::{
@@ -246,7 +246,22 @@ fn write_atomic_bytes(target: &Path, bytes: &[u8]) -> Result<(), CommandError> {
         ));
     }
 
-    if let Err(err) = fs::rename(&temp_path, target) {
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&temp_path, target) {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+            }
+        }
+    }
+    if let Some(err) = last_err {
         let _ = fs::remove_file(&temp_path);
         return Err(CommandError::with_path(
             format!("Couldn't finalize data file: {err}"),
@@ -362,8 +377,19 @@ pub fn save_profile_to_dir(
     }
 
     let root_path = Path::new(trimmed_root);
+    let prev_root = load_profile(data_dir)
+        .ok()
+        .flatten()
+        .map(|p| profile_projects_root(&p));
+
     let (clean_name, projects_dir) = if is_direct {
         if should_create {
+            if root_path.exists() {
+                return Err(CommandError::with_path(
+                    "That folder already exists. Choose Select Folder instead.",
+                    Some(root_path.display().to_string()),
+                ));
+            }
             fs::create_dir_all(root_path).map_err(|err| {
                 CommandError::with_path(
                     format!("Couldn't create named folder: {err}"),
@@ -379,7 +405,15 @@ pub fn save_profile_to_dir(
                 .unwrap_or("Studio")
                 .to_string()
         } else {
-            validate_user_name(user_name).unwrap_or_else(|_| user_name.trim().to_string())
+            validate_user_name(user_name).map_err(|msg| {
+                CommandError::validation(
+                    &msg,
+                    vec![FieldError {
+                        field: "userName".to_string(),
+                        message: msg.clone(),
+                    }],
+                )
+            })?
         };
         (derived_name, root_path.to_path_buf())
     } else {
@@ -404,7 +438,11 @@ pub fn save_profile_to_dir(
         (clean_name, projects_dir)
     };
 
-    let _ = projects_dir;
+    let switched_workspace = prev_root
+        .as_ref()
+        .map(|old| old != &projects_dir)
+        .unwrap_or(false);
+
     let profile = Profile {
         user_name: clean_name,
         root_folder: root_path.display().to_string(),
@@ -413,6 +451,9 @@ pub fn save_profile_to_dir(
     };
 
     write_json_atomic(&profile_path(data_dir), &profile, true)?;
+    if switched_workspace {
+        save_registry(data_dir, &Registry::default())?;
+    }
     Ok(profile)
 }
 
@@ -753,6 +794,18 @@ pub fn create_project_in_dir(
         })?;
     }
 
+    let project_disk_dir = projects_root.join(&normalized.folder_name);
+    if project_disk_dir.exists() {
+        let msg = "That project folder already exists on disk.".to_string();
+        return Err(CommandError::validation(
+            &msg,
+            vec![FieldError {
+                field: "projectId".to_string(),
+                message: msg.clone(),
+            }],
+        ));
+    }
+
     let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let sub_folders: Vec<String> = normalized
         .sub_projects
@@ -760,12 +813,18 @@ pub fn create_project_in_dir(
         .map(|sp| sp.folder_name.clone())
         .collect();
 
-    let counts = create_and_verify_subprojects_with_template(
+    let counts = match create_and_verify_subprojects_with_template(
         &projects_root,
         &normalized.folder_name,
         &sub_folders,
         &template,
-    )?;
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&project_disk_dir);
+            return Err(err.into());
+        }
+    };
 
     let now = Utc::now().to_rfc3339();
     let project = ProjectRecord {
@@ -801,7 +860,10 @@ pub fn create_project_in_dir(
         .to_string();
 
     registry.projects.push(project.clone());
-    save_registry(data_dir, &registry)?;
+    if let Err(err) = save_registry(data_dir, &registry) {
+        let _ = fs::remove_dir_all(&project_disk_dir);
+        return Err(err);
+    }
 
     Ok(CreateProjectResult {
         project,
@@ -856,6 +918,19 @@ pub fn add_subproject_in_dir(
     let projects_root = profile_projects_root(&profile);
     let template = load_template_for_data_dir(data_dir).map_err(CommandError::plain)?;
     let project_folder_name = registry.projects[idx].folder_name.clone();
+    let target_sub_dir = projects_root
+        .join(&project_folder_name)
+        .join(&normalized.folder_name);
+    if target_sub_dir.exists() {
+        let msg = "That sub-project folder already exists on disk.".to_string();
+        return Err(CommandError::validation(
+            &msg,
+            vec![FieldError {
+                field: "name".to_string(),
+                message: msg.clone(),
+            }],
+        ));
+    }
     let counts = create_and_verify_subprojects_with_template(
         &projects_root,
         &project_folder_name,
@@ -946,10 +1021,18 @@ pub fn rename_project_in_dir(
         .position(|p| p.uuid == project_uuid)
         .ok_or_else(|| CommandError::plain("Project not found in registry."))?;
 
+    let folder_fields_edited = clean_id_opt.is_some() || clean_abv_opt.is_some();
     let target_id = clean_id_opt.unwrap_or_else(|| registry.projects[idx].project_id.clone());
     let target_abv = clean_abv_opt.unwrap_or_else(|| registry.projects[idx].abv.clone());
     let old_folder = registry.projects[idx].folder_name.clone();
-    let new_folder = format_project_folder_name(&target_id, &target_abv);
+
+    // Only compute and rename folder on disk when ID or Abbreviation was edited
+    // AND both parts are non-empty (so loose folders aren't renamed to `_`, `2041_`, or `_MRH`).
+    let new_folder = if folder_fields_edited && !target_id.is_empty() && !target_abv.is_empty() {
+        format_project_folder_name(&target_id, &target_abv)
+    } else {
+        old_folder.clone()
+    };
 
     if old_folder != new_folder {
         let new_lower = normalize_nfc(&new_folder).to_lowercase();
@@ -963,10 +1046,15 @@ pub fn rename_project_in_dir(
             let new_dir = root.join(&new_folder);
             if dup_reg || new_dir.exists() {
                 let msg = format!("A project folder named '{new_folder}' already exists.");
+                let field = if new_abv.is_some() && new_project_id.is_none() {
+                    "abv"
+                } else {
+                    "projectId"
+                };
                 return Err(CommandError::validation(
                     &msg.clone(),
                     vec![FieldError {
-                        field: "projectId".to_string(),
+                        field: field.to_string(),
                         message: msg,
                     }],
                 ));
@@ -976,7 +1064,7 @@ pub fn rename_project_in_dir(
         let old_dir = root.join(&old_folder);
         let new_dir = root.join(&new_folder);
         if old_dir.is_dir() {
-            fs::rename(&old_dir, &new_dir).map_err(|err| {
+            rename_dir_safe(&old_dir, &new_dir).map_err(|err| {
                 CommandError::with_path(
                     format!("Couldn't rename project folder: {err}"),
                     Some(old_dir.to_string_lossy().to_string()),
@@ -1056,7 +1144,7 @@ pub fn change_project_id_in_dir(
         let old_dir = root.join(&old_folder);
         let new_dir = root.join(&new_folder);
         if old_dir.is_dir() {
-            fs::rename(&old_dir, &new_dir).map_err(|err| {
+            rename_dir_safe(&old_dir, &new_dir).map_err(|err| {
                 CommandError::with_path(
                     format!("Couldn't rename project folder: {err}"),
                     Some(old_dir.to_string_lossy().to_string()),
@@ -1129,23 +1217,33 @@ pub fn rename_subproject_in_dir(
     let old_folder = registry.projects[p_idx].sub_projects[sp_idx].folder_name.clone();
     let sub_id = clean_sub_id_opt
         .unwrap_or_else(|| registry.projects[p_idx].sub_projects[sp_idx].sub_id.clone());
-    let new_folder = format_subproject_folder_name(&sub_id, &folder_part);
+    let new_folder = if sub_id.is_empty() {
+        folder_part.clone()
+    } else {
+        format_subproject_folder_name(&sub_id, &folder_part)
+    };
 
-    let sub_id_lower = normalize_nfc(&sub_id).to_lowercase();
-    let dup_id = registry.projects[p_idx]
-        .sub_projects
-        .iter()
-        .enumerate()
-        .any(|(i, sp)| i != sp_idx && normalize_nfc(&sp.sub_id).to_lowercase() == sub_id_lower);
-    if dup_id {
-        let msg = format!("Sub-project ID '{sub_id}' is already used in this project.");
-        return Err(CommandError::validation(
-            &msg.clone(),
-            vec![FieldError {
-                field: "subId".to_string(),
-                message: msg,
-            }],
-        ));
+    if !sub_id.is_empty() {
+        let sub_id_lower = normalize_nfc(&sub_id).to_lowercase();
+        let dup_id = registry.projects[p_idx]
+            .sub_projects
+            .iter()
+            .enumerate()
+            .any(|(i, sp)| {
+                i != sp_idx
+                    && !sp.sub_id.is_empty()
+                    && normalize_nfc(&sp.sub_id).to_lowercase() == sub_id_lower
+            });
+        if dup_id {
+            let msg = format!("Sub-project ID '{sub_id}' is already used in this project.");
+            return Err(CommandError::validation(
+                &msg.clone(),
+                vec![FieldError {
+                    field: "subId".to_string(),
+                    message: msg,
+                }],
+            ));
+        }
     }
 
     if old_folder != new_folder {
@@ -1153,7 +1251,9 @@ pub fn rename_subproject_in_dir(
         let old_dir = project_dir.join(&old_folder);
         let new_dir = project_dir.join(&new_folder);
 
-        if old_folder.to_lowercase() != new_folder.to_lowercase() && new_dir.exists() {
+        let old_lower = normalize_nfc(&old_folder).to_lowercase();
+        let new_lower = normalize_nfc(&new_folder).to_lowercase();
+        if old_lower != new_lower && new_dir.exists() {
             let msg = format!("A folder named '{new_folder}' already exists.");
             return Err(CommandError::validation(
                 &msg.clone(),
@@ -1165,7 +1265,7 @@ pub fn rename_subproject_in_dir(
         }
 
         if old_dir.is_dir() {
-            fs::rename(&old_dir, &new_dir).map_err(|err| {
+            rename_dir_safe(&old_dir, &new_dir).map_err(|err| {
                 CommandError::with_path(
                     format!("Couldn't rename sub-project folder: {err}"),
                     Some(old_dir.to_string_lossy().to_string()),
@@ -1382,9 +1482,9 @@ pub fn delete_project_in_dir(
 
     let proj_dir = root.join(&folder_name);
     if proj_dir.is_dir() {
-        fs::remove_dir_all(&proj_dir).map_err(|err| {
+        move_to_trash_or_delete(&proj_dir).map_err(|err| {
             CommandError::with_path(
-                format!("Couldn't delete project folder: {err}"),
+                format!("Couldn't move project folder to Trash: {err}"),
                 Some(proj_dir.to_string_lossy().to_string()),
             )
         })?;
@@ -1431,9 +1531,9 @@ pub fn delete_subproject_in_dir(
         .join(&registry.projects[p_idx].folder_name)
         .join(&actual_sub_folder);
     if sub_dir.is_dir() {
-        fs::remove_dir_all(&sub_dir).map_err(|err| {
+        move_to_trash_or_delete(&sub_dir).map_err(|err| {
             CommandError::with_path(
-                format!("Couldn't delete sub-project folder: {err}"),
+                format!("Couldn't move sub-project folder to Trash: {err}"),
                 Some(sub_dir.to_string_lossy().to_string()),
             )
         })?;
@@ -1470,6 +1570,7 @@ pub fn recreate_project_folders_in_dir(
         .collect();
 
     if sub_folders.is_empty() {
+        verify_root_writable(&root)?;
         fs::create_dir_all(root.join(&project_folder)).map_err(|err| {
             CommandError::with_path(
                 format!("Couldn't create project folder: {err}"),
@@ -1542,6 +1643,7 @@ pub fn rename_tree_folder_in_dir(
     rel_path: &str,
     new_name: &str,
 ) -> Result<PreviewTree, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
     let root = profile_projects_root(&profile);
@@ -1562,6 +1664,7 @@ pub fn create_tree_folder_in_dir(
     parent_rel_path: &str,
     folder_name: &str,
 ) -> Result<PreviewTree, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
     let root = profile_projects_root(&profile);
@@ -1581,6 +1684,7 @@ pub fn delete_tree_folder_in_dir(
     project_uuid: &str,
     rel_path: &str,
 ) -> Result<PreviewTree, CommandError> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let profile = load_profile(data_dir)?
         .ok_or_else(|| CommandError::plain("Finish initial setup first."))?;
     let root = profile_projects_root(&profile);

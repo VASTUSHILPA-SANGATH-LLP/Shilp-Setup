@@ -38,8 +38,8 @@ fn computed_folder_count_per_subproject() {
     let template_nodes = count_template_nodes(&template);
     let per_sub = folders_per_subproject(&template);
 
-    assert_eq!(template_nodes, 50);
-    assert_eq!(per_sub, 51);
+    assert_eq!(template_nodes, 70);
+    assert_eq!(per_sub, 71);
 }
 
 #[test]
@@ -187,8 +187,8 @@ fn creating_twice_is_idempotent_and_preserves_files() {
 
     let counts =
         check_subproject_status(&projects_root.join("2041_MRH"), "101_Tower_A", &template);
-    assert_eq!(counts.expected, 51);
-    assert_eq!(counts.existing, 51);
+    assert_eq!(counts.expected, 71);
+    assert_eq!(counts.existing, 71);
     assert_eq!(counts.extra, 0);
     assert!(!counts.missing);
 }
@@ -242,5 +242,5 @@ fn preview_tree_and_created_tree_are_identical() {
     collect_disk_dirs(&project_path, Path::new(&normalized.folder_name), &mut disk_dirs);
 
     assert_eq!(preview_dirs, disk_dirs);
-    assert!(preview_dirs.contains(&PathBuf::from("2041_MRH/101_Tower_A/03_Correspondance/01_Minutes_Of_Meeting")));
+    assert!(preview_dirs.contains(&PathBuf::from("2041_MRH/101_Tower_A/03_Correspondence/01_Minutes_Of_Meeting")));
 }

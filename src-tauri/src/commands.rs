@@ -1,23 +1,24 @@
 use std::path::PathBuf;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::fs_ops::{build_preview as build_preview_tree, PreviewTree};
+use crate::fs_ops::{build_preview_with_template, PreviewTree};
 use crate::storage::{
-    add_subproject_in_dir, change_project_id_in_dir, create_missing_folders_in_dir,
-    create_project_in_dir, create_tree_folder_in_dir, delete_project_in_dir,
-    delete_subproject_in_dir, delete_tree_folder_in_dir, get_state_from_dir,
-    project_status_in_dir, project_tree_in_dir, recreate_project_folders_in_dir,
-    recreate_projects_root_in_dir, recreate_subproject_folders_in_dir, remove_project_in_dir,
-    rename_project_in_dir, rename_subproject_in_dir, rename_tree_folder_in_dir,
-    save_profile_to_dir, sync_projects_in_dir, AddSubprojectResult, AppState, CommandError,
-    CreateProjectResult, Profile, ProjectRecord, ProjectStatus,
+    add_subproject_in_dir, create_missing_folders_in_dir, create_project_in_dir,
+    delete_project_in_dir, delete_subproject_in_dir, get_state_from_dir, project_status_in_dir,
+    project_tree_in_dir, recreate_project_folders_in_dir, recreate_projects_root_in_dir,
+    recreate_subproject_folders_in_dir, rename_project_in_dir, rename_subproject_in_dir,
+    save_profile_to_dir, AddSubprojectResult, AppState, CommandError, CreateProjectResult, Profile,
+    ProjectRecord, ProjectStatus,
 };
 use crate::template::{
     load_template_for_data_dir, reset_custom_template, save_custom_template, TemplateNode,
 };
 use crate::validation::CreateProjectInput;
-use crate::watcher::sync_watcher_from_profile;
+use crate::watcher::{suppress_watcher_for, sync_watcher_from_profile};
+
+const SELF_MUTATION_SUPPRESS: Duration = Duration::from_millis(800);
 
 fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, CommandError> {
     app.path()
@@ -45,15 +46,6 @@ pub async fn get_state(app: AppHandle) -> Result<AppState, CommandError> {
 }
 
 #[tauri::command]
-pub async fn sync_projects(app: AppHandle) -> Result<AppState, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    let app_for_watch = app.clone();
-    let state = run_blocking(move || sync_projects_in_dir(&data_dir)).await?;
-    sync_watcher_from_profile(&app_for_watch);
-    Ok(state)
-}
-
-#[tauri::command]
 pub async fn save_profile(
     app: AppHandle,
     user_name: String,
@@ -63,6 +55,7 @@ pub async fn save_profile(
 ) -> Result<Profile, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
     let app_for_watch = app.clone();
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     let profile = run_blocking(move || {
         save_profile_to_dir(&data_dir, &user_name, &root_folder, direct_root, create_folder)
     })
@@ -75,14 +68,23 @@ pub async fn save_profile(
 pub async fn recreate_projects_root(app: AppHandle) -> Result<AppState, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
     let app_for_watch = app.clone();
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     let state = run_blocking(move || recreate_projects_root_in_dir(&data_dir)).await?;
     sync_watcher_from_profile(&app_for_watch);
     Ok(state)
 }
 
 #[tauri::command]
-pub async fn build_preview(input: CreateProjectInput) -> Result<PreviewTree, CommandError> {
-    run_blocking(move || build_preview_tree(&input).map_err(CommandError::plain)).await
+pub async fn build_preview(
+    app: AppHandle,
+    input: CreateProjectInput,
+) -> Result<PreviewTree, CommandError> {
+    let data_dir = resolve_data_dir(&app)?;
+    run_blocking(move || {
+        let template = load_template_for_data_dir(&data_dir).map_err(CommandError::plain)?;
+        Ok(build_preview_with_template(&input, &template))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -91,6 +93,7 @@ pub async fn create_project(
     input: CreateProjectInput,
 ) -> Result<CreateProjectResult, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || create_project_in_dir(&data_dir, input)).await
 }
 
@@ -102,6 +105,7 @@ pub async fn add_subproject(
     name: String,
 ) -> Result<AddSubprojectResult, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || add_subproject_in_dir(&data_dir, &project_uuid, &sub_id, &name)).await
 }
 
@@ -132,6 +136,7 @@ pub async fn rename_project(
     abv: Option<String>,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || {
         rename_project_in_dir(
             &data_dir,
@@ -145,16 +150,6 @@ pub async fn rename_project(
 }
 
 #[tauri::command]
-pub async fn change_project_id(
-    app: AppHandle,
-    project_uuid: String,
-    project_id: String,
-) -> Result<ProjectRecord, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || change_project_id_in_dir(&data_dir, &project_uuid, &project_id)).await
-}
-
-#[tauri::command]
 pub async fn rename_subproject(
     app: AppHandle,
     project_uuid: String,
@@ -163,6 +158,7 @@ pub async fn rename_subproject(
     sub_id: Option<String>,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || {
         rename_subproject_in_dir(
             &data_dir,
@@ -181,16 +177,8 @@ pub async fn create_missing_folders(
     project_uuid: String,
 ) -> Result<ProjectStatus, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || create_missing_folders_in_dir(&data_dir, &project_uuid)).await
-}
-
-#[tauri::command]
-pub async fn remove_project(
-    app: AppHandle,
-    project_uuid: String,
-) -> Result<Vec<ProjectRecord>, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || remove_project_in_dir(&data_dir, &project_uuid)).await
 }
 
 #[tauri::command]
@@ -199,6 +187,7 @@ pub async fn delete_project(
     project_uuid: String,
 ) -> Result<Vec<ProjectRecord>, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || delete_project_in_dir(&data_dir, &project_uuid)).await
 }
 
@@ -209,6 +198,7 @@ pub async fn delete_subproject(
     sub_folder_name: String,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || delete_subproject_in_dir(&data_dir, &project_uuid, &sub_folder_name)).await
 }
 
@@ -218,6 +208,7 @@ pub async fn recreate_project_folders(
     project_uuid: String,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || recreate_project_folders_in_dir(&data_dir, &project_uuid)).await
 }
 
@@ -228,46 +219,11 @@ pub async fn recreate_subproject_folders(
     sub_folder_name: String,
 ) -> Result<ProjectRecord, CommandError> {
     let data_dir = resolve_data_dir(&app)?;
+    suppress_watcher_for(SELF_MUTATION_SUPPRESS);
     run_blocking(move || {
         recreate_subproject_folders_in_dir(&data_dir, &project_uuid, &sub_folder_name)
     })
     .await
-}
-
-#[tauri::command]
-pub async fn rename_tree_folder(
-    app: AppHandle,
-    project_uuid: String,
-    rel_path: String,
-    new_name: String,
-) -> Result<PreviewTree, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || rename_tree_folder_in_dir(&data_dir, &project_uuid, &rel_path, &new_name))
-        .await
-}
-
-#[tauri::command]
-pub async fn create_tree_folder(
-    app: AppHandle,
-    project_uuid: String,
-    parent_rel_path: String,
-    folder_name: String,
-) -> Result<PreviewTree, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || {
-        create_tree_folder_in_dir(&data_dir, &project_uuid, &parent_rel_path, &folder_name)
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn delete_tree_folder(
-    app: AppHandle,
-    project_uuid: String,
-    rel_path: String,
-) -> Result<PreviewTree, CommandError> {
-    let data_dir = resolve_data_dir(&app)?;
-    run_blocking(move || delete_tree_folder_in_dir(&data_dir, &project_uuid, &rel_path)).await
 }
 
 #[tauri::command]

@@ -1,13 +1,32 @@
-use notify::{recommended_watcher, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    event::{AccessKind, ModifyKind},
+    recommended_watcher, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::storage::{load_profile, profile_projects_root};
 
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(300);
+
+static SUPPRESS_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn suppress_watcher_for(duration: Duration) {
+    let mut guard = SUPPRESS_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    let until = Instant::now() + duration;
+    *guard = Some(match *guard {
+        Some(existing) if existing > until => existing,
+        _ => until,
+    });
+}
+
+fn is_suppressed() -> bool {
+    let guard = SUPPRESS_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    guard.map(|until| Instant::now() < until).unwrap_or(false)
+}
 
 struct ActiveWatcher {
     watched_path: PathBuf,
@@ -19,21 +38,43 @@ pub struct WatcherManager {
     inner: Mutex<Option<ActiveWatcher>>,
 }
 
-fn is_hidden_or_internal_event(event: &Event) -> bool {
+fn should_ignore_event(event: &Event) -> bool {
+    if is_suppressed() {
+        return true;
+    }
+    match event.kind {
+        EventKind::Access(AccessKind::Read)
+        | EventKind::Access(_)
+        | EventKind::Modify(ModifyKind::Data(_))
+        | EventKind::Modify(ModifyKind::Metadata(_)) => return true,
+        _ => {}
+    }
     if event.paths.is_empty() {
         return false;
     }
+    // Ignore hidden files/folders and non-directory files that currently exist on disk.
     event.paths.iter().all(|path| {
-        path.file_name()
+        let is_hidden = path
+            .file_name()
             .and_then(|name| name.to_str())
             .map(|name| name.starts_with('.'))
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if is_hidden {
+            return true;
+        }
+        // If path still exists as a regular file (not a directory), ignore it.
+        path.is_file()
     })
 }
 
 pub fn update_watcher(app: &AppHandle, target_dir: &Path) {
     let manager = app.state::<WatcherManager>();
     let mut guard = manager.inner.lock().unwrap_or_else(|e| e.into_inner());
+
+    if !target_dir.is_dir() {
+        *guard = None;
+        return;
+    }
 
     if let Some(active) = guard.as_ref() {
         if active.watched_path == target_dir {
@@ -44,14 +85,10 @@ pub fn update_watcher(app: &AppHandle, target_dir: &Path) {
     // Drop previous watcher before creating a new one for the updated path.
     *guard = None;
 
-    if !target_dir.is_dir() {
-        return;
-    }
-
     let (tx, rx) = mpsc::channel::<()>();
     let mut watcher = match recommended_watcher(move |res: Result<Event, notify::Error>| {
         if let Ok(event) = res {
-            if !is_hidden_or_internal_event(&event) {
+            if !should_ignore_event(&event) {
                 let _ = tx.send(());
             }
         }

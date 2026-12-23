@@ -3,6 +3,15 @@ use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 
 const DISALLOWED_FOLDER_CHARS: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+const WINDOWS_RESERVED_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_windows_reserved_name(s: &str) -> bool {
+    let base = s.split('.').next().unwrap_or(s).trim().to_ascii_uppercase();
+    WINDOWS_RESERVED_NAMES.contains(&base.as_str())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -62,13 +71,28 @@ pub fn sanitize_spaces(raw: &str) -> Result<String, String> {
 }
 
 fn check_disallowed_folder_chars(s: &str) -> Result<(), String> {
-    if s.starts_with('.') || s.ends_with('.') {
+    if s == "." || s == ".." || s.starts_with('.') || s.ends_with('.') {
         return Err("Cannot start or end with a dot.".to_string());
     }
     if s.chars().any(|c| DISALLOWED_FOLDER_CHARS.contains(&c)) {
         return Err("Cannot contain / \\ : * ? \" < > |.".to_string());
     }
+    if is_windows_reserved_name(s) {
+        return Err("That name is reserved by Windows.".to_string());
+    }
     Ok(())
+}
+
+pub fn validate_folder_segment(raw: &str) -> Result<String, String> {
+    let clean = sanitize_spaces(raw)?;
+    if clean.is_empty() {
+        return Err("Folder name cannot be empty.".to_string());
+    }
+    if clean.chars().count() > 80 {
+        return Err("Use 80 characters or fewer.".to_string());
+    }
+    check_disallowed_folder_chars(&clean)?;
+    Ok(clean)
 }
 
 pub fn capitalize_word(word: &str) -> String {
@@ -139,6 +163,9 @@ pub fn validate_abv(raw: &str) -> Result<String, String> {
     if !(2..=8).contains(&len) {
         return Err("Use 2 to 8 characters.".to_string());
     }
+    if is_windows_reserved_name(&upper) {
+        return Err("That abbreviation is reserved by Windows.".to_string());
+    }
     Ok(upper)
 }
 
@@ -152,6 +179,9 @@ pub fn validate_id(raw: &str, empty_msg: &str) -> Result<String, String> {
     }
     if clean.chars().count() > 12 {
         return Err("Use 12 characters or fewer.".to_string());
+    }
+    if is_windows_reserved_name(&clean) {
+        return Err("That ID is reserved by Windows.".to_string());
     }
     Ok(clean)
 }

@@ -10,7 +10,7 @@ use crate::template::{
 };
 use crate::validation::{
     format_folder_words, format_project_folder_name, format_subproject_folder_name, normalize_nfc,
-    sanitize_spaces, CreateProjectInput,
+    sanitize_spaces, validate_folder_segment, CreateProjectInput,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,7 +55,11 @@ fn template_to_preview(nodes: &[TemplateNode]) -> Vec<PreviewNode> {
 
 pub fn build_preview(input: &CreateProjectInput) -> Result<PreviewTree, String> {
     let template = load_template()?;
-    let per_sub = folders_per_subproject(&template);
+    Ok(build_preview_with_template(input, &template))
+}
+
+pub fn build_preview_with_template(input: &CreateProjectInput, template: &[TemplateNode]) -> PreviewTree {
+    let per_sub = folders_per_subproject(template);
 
     let clean_id = sanitize_spaces(&input.project_id)
         .unwrap_or_else(|_| normalize_nfc(input.project_id.trim()));
@@ -99,20 +103,20 @@ pub fn build_preview(input: &CreateProjectInput) -> Result<PreviewTree, String> 
         sub_nodes.push(PreviewNode {
             name: format_subproject_folder_name(&sub_id_part, &sub_name_part),
             is_placeholder: sub_id_missing || sub_name_missing,
-            children: template_to_preview(&template),
+            children: template_to_preview(template),
         });
     }
 
     let total_folders = input.sub_projects.len() * per_sub;
 
-    Ok(PreviewTree {
+    PreviewTree {
         root: PreviewNode {
             name: format_project_folder_name(&id_part, &abv_part),
             is_placeholder: id_missing || abv_missing,
             children: sub_nodes,
         },
         total_folders,
-    })
+    }
 }
 
 pub fn user_projects_root(root_folder: &Path, user_name: &str) -> PathBuf {
@@ -261,8 +265,9 @@ pub fn list_visible_subdirs(dir: &Path) -> std::io::Result<Vec<String>> {
         if raw_name.starts_with('.') {
             continue;
         }
-        let is_dir = fs::metadata(entry.path())
-            .map(|m| m.is_dir())
+        let is_dir = entry
+            .file_type()
+            .map(|ft| ft.is_dir() && !ft.is_symlink())
             .unwrap_or(false);
         if is_dir {
             dirs.push(normalize_nfc(&raw_name));
@@ -295,7 +300,10 @@ fn count_extra_dirs(dir: &Path, prefix: &Path, expected_rel: &HashSet<String>) -
             continue;
         }
         let child_path = entry.path();
-        let is_dir = fs::metadata(&child_path).map(|m| m.is_dir()).unwrap_or(false);
+        let is_dir = entry
+            .file_type()
+            .map(|ft| ft.is_dir() && !ft.is_symlink())
+            .unwrap_or(false);
         if !is_dir {
             continue;
         }
@@ -375,7 +383,7 @@ pub fn read_project_disk_tree(project_dir: &Path, folder_name: &str) -> Result<P
             path: Some(project_dir.display().to_string()),
         });
     }
-    let (children, total_folders) = read_dir_children(project_dir, 10);
+    let (children, total_folders) = read_dir_children(project_dir, 20);
     Ok(PreviewTree {
         root: PreviewNode {
             name: folder_name.to_string(),
@@ -386,21 +394,83 @@ pub fn read_project_disk_tree(project_dir: &Path, folder_name: &str) -> Result<P
     })
 }
 
-fn validate_single_folder_segment(name: &str) -> Result<String, FsOpError> {
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains(':')
-    {
-        return Err(FsOpError {
-            message: "Enter a valid folder name without slashes or colons.".to_string(),
-            path: None,
-        });
+pub fn rename_dir_safe(old_dir: &Path, new_dir: &Path) -> std::io::Result<()> {
+    if old_dir == new_dir {
+        return Ok(());
     }
-    Ok(trimmed.to_string())
+    let case_only = old_dir.parent() == new_dir.parent()
+        && old_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .zip(new_dir.file_name().and_then(|s| s.to_str()))
+            .map(|(a, b)| a.eq_ignore_ascii_case(b) && a != b)
+            .unwrap_or(false);
+
+    if case_only {
+        if let Some(parent) = old_dir.parent() {
+            let tmp = parent.join(format!(".shilp_rename_tmp_{}", Uuid::new_v4()));
+            fs::rename(old_dir, &tmp)?;
+            if let Err(err) = fs::rename(&tmp, new_dir) {
+                let _ = fs::rename(&tmp, old_dir);
+                return Err(err);
+            }
+            return Ok(());
+        }
+    }
+    fs::rename(old_dir, new_dir)
+}
+
+pub fn move_to_trash_or_delete(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let escaped = path.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            );
+            let status = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            if let Ok(s) = status {
+                if s.success() && !path.exists() {
+                    return Ok(());
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let escaped = path
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            let script = format!(
+                "tell application \"Finder\" to delete (POSIX file \"{escaped}\" as alias)"
+            );
+            let status = std::process::Command::new("osascript")
+                .args(["-e", &script])
+                .status();
+            if let Ok(s) = status {
+                if s.success() && !path.exists() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(path)
+}
+
+fn validate_single_folder_segment(name: &str) -> Result<String, FsOpError> {
+    validate_folder_segment(name).map_err(|message| FsOpError {
+        message,
+        path: None,
+    })
 }
 
 fn safe_join_inside_project(project_dir: &Path, rel_path: &str) -> Result<PathBuf, FsOpError> {
@@ -453,7 +523,7 @@ pub fn rename_tree_folder_on_disk(
                 path: Some(dest.display().to_string()),
             });
         }
-        fs::rename(&target, &dest).map_err(|err| FsOpError {
+        rename_dir_safe(&target, &dest).map_err(|err| FsOpError {
             message: format!("Couldn't rename folder: {err}"),
             path: Some(target.display().to_string()),
         })?;
