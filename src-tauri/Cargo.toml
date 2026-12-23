@@ -1,6 +1,6 @@
 [package]
 name = "shilp-setup"
-version = "0.3.0"
+version = "0.3.1"
 description = "Studio project folder generator and two-way filesystem organizer for Vastushilpa Sangath"
 authors = ["Jalpan Vyas"]
 edition = "2024"
