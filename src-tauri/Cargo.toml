@@ -1,8 +1,8 @@
 [package]
 name = "shilp-setup"
 version = "0.3.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Studio project folder generator and two-way filesystem organizer for Vastushilpa Sangath"
+authors = ["Jalpan Vyas"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -32,7 +32,6 @@ notify = "8"
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { version = "2", features = [] }
 window-vibrancy = "0.8"
 
 

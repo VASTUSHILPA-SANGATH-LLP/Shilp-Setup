@@ -44,6 +44,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Typecheck frontend
+        run: npx tsc --noEmit
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
       - name: Build and publish release
         uses: tauri-apps/tauri-action@v0
         env:
