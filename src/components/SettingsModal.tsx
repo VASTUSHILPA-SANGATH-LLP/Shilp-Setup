@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { FolderCog, LayoutTemplate, X } from "lucide-react";
 
 interface SettingsModalProps {
@@ -13,17 +14,30 @@ export function SettingsModal({
   onOpenTemplateModal,
   onClose,
 }: SettingsModalProps) {
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div
         className="dialog-card settings-modal-card"
         role="dialog"
         aria-modal="true"
+        aria-labelledby="settings-modal-title"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="template-modal-header">
           <div>
-            <h2 className="dialog-title">Workspace Settings</h2>
+            <h2 id="settings-modal-title" className="dialog-title">
+              Workspace Settings
+            </h2>
             <p className="template-modal-sub">
               Manage your Named Folder and studio folder template
             </p>
@@ -45,6 +59,7 @@ export function SettingsModal({
           </div>
           <button
             type="button"
+            autoFocus
             className="btn btn-secondary btn-full"
             onClick={() => {
               onClose();

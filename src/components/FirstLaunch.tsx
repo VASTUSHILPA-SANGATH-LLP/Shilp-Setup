@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { AlertTriangle, Folder, FolderPlus } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CommandError, isCommandError, Profile, saveProfile } from "../lib/api";
+import { validateFolderSegment } from "../lib/validation";
 
 interface FirstLaunchProps {
   onComplete: (profile: Profile) => void | Promise<void>;
@@ -18,13 +19,24 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
   const [mode, setMode] = useState<"existing" | "create">("existing");
   const [selectedFolder, setSelectedFolder] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
-  const [folderError, setFolderError] = useState<string | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<CommandError | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const previewPath = (() => {
+    const base = selectedFolder.trim();
+    if (!base) return "";
+    if (mode === "existing") return base;
+    const cleanNew = newFolderName.trim();
+    if (!cleanNew) return base;
+    const sep = base.includes("\\") ? "\\" : "/";
+    return `${base.replace(/[/\\]+$/, "")}${sep}${cleanNew}`;
+  })();
+
   async function handleChooseFolder() {
     setBannerError(null);
-    setFolderError(null);
+    setPickerError(null);
     try {
       const selected = await open({
         directory: true,
@@ -49,13 +61,14 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setBannerError(null);
-    setFolderError(null);
+    setPickerError(null);
+    setNameError(null);
 
     if (!selectedFolder.trim()) {
-      setFolderError(
+      setPickerError(
         mode === "existing"
           ? "Select a folder first."
-          : "Choose a parent folder first.",
+          : "Choose a parent location first.",
       );
       return;
     }
@@ -63,11 +76,12 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
     let targetPath = selectedFolder.trim();
     let displayName = "";
     if (mode === "create") {
-      const cleanNew = newFolderName.trim();
-      if (!cleanNew || /[/\\:]/.test(cleanNew)) {
-        setFolderError("Enter a valid folder name (no slashes or colons).");
+      const segErr = validateFolderSegment(newFolderName);
+      if (segErr) {
+        setNameError(segErr);
         return;
       }
+      const cleanNew = newFolderName.trim();
       const sep = targetPath.includes("\\") ? "\\" : "/";
       targetPath = `${targetPath.replace(/[/\\]+$/, "")}${sep}${cleanNew}`;
       displayName = cleanNew;
@@ -132,7 +146,8 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
               className={`btn ${mode === "existing" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => {
                 setMode("existing");
-                setFolderError(null);
+                setPickerError(null);
+                setNameError(null);
               }}
             >
               <Folder size={14} />
@@ -143,7 +158,8 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
               className={`btn ${mode === "create" ? "btn-primary" : "btn-secondary"}`}
               onClick={() => {
                 setMode("create");
-                setFolderError(null);
+                setPickerError(null);
+                setNameError(null);
               }}
             >
               <FolderPlus size={14} />
@@ -160,36 +176,38 @@ export function FirstLaunch({ onComplete }: FirstLaunchProps) {
             {mode === "existing" ? "Choose Named Folder" : "Choose Location"}
           </button>
 
-          {selectedFolder && (
-            <div className="path-box" title={selectedFolder}>
-              {middleTruncate(selectedFolder)}
-            </div>
-          )}
+          {pickerError && <span className="field-error">{pickerError}</span>}
 
           {mode === "create" && (
-            <div className="field-group">
+            <div className="field-group field-group-tight">
               <label htmlFor="new-named-folder" className="field-label">
                 New folder name
               </label>
               <input
                 id="new-named-folder"
                 type="text"
+                autoFocus
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className={`text-input${folderError ? " has-error" : ""}`}
+                className={`text-input${nameError ? " has-error" : ""}`}
                 placeholder="e.g. Studio Projects"
                 value={newFolderName}
                 onChange={(e) => {
                   setNewFolderName(e.target.value);
-                  setFolderError(null);
+                  setNameError(null);
                 }}
               />
+              {nameError && <span className="field-error">{nameError}</span>}
             </div>
           )}
 
-          {folderError && <span className="field-error">{folderError}</span>}
+          {previewPath && (
+            <div className="path-box" title={previewPath}>
+              {middleTruncate(previewPath)}
+            </div>
+          )}
 
           <button
             type="submit"

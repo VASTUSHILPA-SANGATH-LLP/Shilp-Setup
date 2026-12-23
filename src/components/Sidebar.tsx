@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Plus,
   RefreshCw,
+  Search,
   Settings,
 } from "lucide-react";
 import { ProjectRecord } from "../lib/api";
@@ -14,6 +15,7 @@ interface SidebarProps {
   projects: ProjectRecord[];
   selectedProjectUuid: string | null;
   isNewProjectOpen: boolean;
+  syncing?: boolean;
   onSelectProject: (uuid: string) => void;
   onOpenNewProject: () => void;
   onOpenSettings: () => void;
@@ -24,16 +26,30 @@ export function Sidebar({
   projects,
   selectedProjectUuid,
   isNewProjectOpen,
+  syncing = false,
   onSelectProject,
   onOpenNewProject,
   onOpenSettings,
   onRefresh,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState("");
 
   function toggleExpand(uuid: string) {
     setExpanded((prev) => ({ ...prev, [uuid]: !prev[uuid] }));
   }
+
+  const filteredProjects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.folderName.toLowerCase().includes(q) ||
+        p.projectId.toLowerCase().includes(q) ||
+        p.abv.toLowerCase().includes(q),
+    );
+  }, [projects, query]);
 
   return (
     <aside className="sidebar">
@@ -55,57 +71,76 @@ export function Sidebar({
             className="sidebar-refresh-btn"
             aria-label="Sync folders"
             title="Sync folders"
+            disabled={syncing}
             onClick={onRefresh}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={13} className={syncing ? "is-spinning" : ""} />
           </button>
         </div>
       </div>
 
+      {projects.length > 5 && (
+        <div className="sidebar-search-wrap">
+          <Search size={12} className="sidebar-search-icon" />
+          <input
+            type="text"
+            aria-label="Filter projects"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="text-input sidebar-search-input"
+            placeholder="Filter projects..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      )}
+
       <div className="sidebar-list">
         {projects.length === 0 ? (
           <div className="sidebar-empty">No projects yet</div>
+        ) : filteredProjects.length === 0 ? (
+          <div className="sidebar-empty">No matching projects</div>
         ) : (
-          projects.map((project) => {
+          filteredProjects.map((project) => {
             const isSelected =
               !isNewProjectOpen && selectedProjectUuid === project.uuid;
-            const isExpanded = Boolean(expanded[project.uuid]);
+            const hasSubs = project.subProjects.length > 0;
+            const isExpanded = hasSubs && Boolean(expanded[project.uuid]);
 
             return (
               <div key={project.uuid} className="sidebar-project-group">
                 <div
-                  role="button"
-                  tabIndex={0}
                   className={`sidebar-project-row${
                     isSelected ? " is-selected" : ""
                   }`}
-                  onClick={() => onSelectProject(project.uuid)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectProject(project.uuid);
-                    }
-                  }}
                 >
+                  {hasSubs ? (
+                    <button
+                      type="button"
+                      className="sidebar-chevron-btn"
+                      aria-label={
+                        isExpanded ? "Collapse project" : "Expand project"
+                      }
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleExpand(project.uuid)}
+                    >
+                      {isExpanded ? (
+                        <ChevronDown size={12} />
+                      ) : (
+                        <ChevronRight size={12} />
+                      )}
+                    </button>
+                  ) : (
+                    <span className="sidebar-chevron-spacer" aria-hidden="true" />
+                  )}
+
                   <button
                     type="button"
-                    className="sidebar-chevron-btn"
-                    aria-label={
-                      isExpanded ? "Collapse project" : "Expand project"
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleExpand(project.uuid);
-                    }}
+                    className="sidebar-project-select"
+                    onClick={() => onSelectProject(project.uuid)}
                   >
-                    {isExpanded ? (
-                      <ChevronDown size={12} />
-                    ) : (
-                      <ChevronRight size={12} />
-                    )}
-                  </button>
-
-                  <div className="sidebar-project-text">
                     <span className="sidebar-project-name-row">
                       <span
                         className="sidebar-project-name"
@@ -141,10 +176,10 @@ export function Sidebar({
                         ? "Can't find folder"
                         : project.folderName}
                     </span>
-                  </div>
+                  </button>
                 </div>
 
-                {isExpanded && project.subProjects.length > 0 && (
+                {isExpanded && (
                   <div className="sidebar-subprojects">
                     {project.subProjects.map((sp) => (
                       <div

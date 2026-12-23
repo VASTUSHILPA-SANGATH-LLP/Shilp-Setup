@@ -1,5 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Macintosh|Mac OS X/i.test(ua);
+}
+
+export function fileManagerLabel(): string {
+  return isMacPlatform() ? "Open in Finder" : "Open in Explorer";
+}
+
 export interface FieldError {
   field: string;
   message: string;
@@ -130,10 +140,6 @@ export function getState(): Promise<AppState> {
   return invoke<AppState>("get_state");
 }
 
-export function syncProjects(): Promise<AppState> {
-  return invoke<AppState>("sync_projects");
-}
-
 export function saveProfile(
   userName: string,
   rootFolder: string,
@@ -186,13 +192,6 @@ export function renameProject(
   });
 }
 
-export function changeProjectId(
-  projectUuid: string,
-  projectId: string,
-): Promise<ProjectRecord> {
-  return invoke<ProjectRecord>("change_project_id", { projectUuid, projectId });
-}
-
 export function renameSubproject(
   projectUuid: string,
   subFolderName: string,
@@ -217,10 +216,6 @@ export function projectStatus(projectUuid: string): Promise<ProjectStatus> {
 
 export function getProjectTree(projectUuid: string): Promise<PreviewTree> {
   return invoke<PreviewTree>("get_project_tree", { projectUuid });
-}
-
-export function removeProject(projectUuid: string): Promise<ProjectRecord[]> {
-  return invoke<ProjectRecord[]>("remove_project", { projectUuid });
 }
 
 export function deleteProject(projectUuid: string): Promise<ProjectRecord[]> {
@@ -248,40 +243,6 @@ export function recreateSubprojectFolders(
   return invoke<ProjectRecord>("recreate_subproject_folders", {
     projectUuid,
     subFolderName,
-  });
-}
-
-export function renameTreeFolder(
-  projectUuid: string,
-  relPath: string,
-  newName: string,
-): Promise<PreviewTree> {
-  return invoke<PreviewTree>("rename_tree_folder", {
-    projectUuid,
-    relPath,
-    newName,
-  });
-}
-
-export function createTreeFolder(
-  projectUuid: string,
-  parentRelPath: string,
-  folderName: string,
-): Promise<PreviewTree> {
-  return invoke<PreviewTree>("create_tree_folder", {
-    projectUuid,
-    parentRelPath,
-    folderName,
-  });
-}
-
-export function deleteTreeFolder(
-  projectUuid: string,
-  relPath: string,
-): Promise<PreviewTree> {
-  return invoke<PreviewTree>("delete_tree_folder", {
-    projectUuid,
-    relPath,
   });
 }
 

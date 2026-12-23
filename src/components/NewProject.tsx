@@ -29,12 +29,14 @@ interface SubRow {
 
 interface NewProjectProps {
   existingProjectFolders: string[];
+  syncTick?: number;
   onCreated: (result: CreateProjectResult) => void;
   onCancel: () => void;
 }
 
 export function NewProject({
   existingProjectFolders,
+  syncTick = 0,
   onCreated,
   onCancel,
 }: NewProjectProps) {
@@ -87,7 +89,7 @@ export function NewProject({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [payload]);
+  }, [payload, syncTick]);
 
   const clientErrors = useMemo(() => {
     const errs: Record<string, string> = {};
@@ -112,8 +114,8 @@ export function NewProject({
       }
     }
 
-    const seenIds = new Set<string>();
-    const seenFolders = new Set<string>();
+    const seenIds = new Map<string, number>();
+    const seenFolders = new Map<string, number>();
 
     subProjects.forEach((row, idx) => {
       const idErr = validateId(row.subId, "Enter a sub-project ID.");
@@ -121,11 +123,14 @@ export function NewProject({
         errs[`subProjects.${idx}.subId`] = idErr;
       } else {
         const idLower = sanitizeSpaces(row.subId).value.toLowerCase();
-        if (seenIds.has(idLower)) {
+        const firstIdx = seenIds.get(idLower);
+        if (firstIdx !== undefined) {
+          errs[`subProjects.${firstIdx}.subId`] =
+            "That ID is already used in this project.";
           errs[`subProjects.${idx}.subId`] =
             "That ID is already used in this project.";
         } else {
-          seenIds.add(idLower);
+          seenIds.set(idLower, idx);
         }
       }
 
@@ -137,11 +142,14 @@ export function NewProject({
           row.subId,
           row.name,
         ).toLowerCase();
-        if (seenFolders.has(folderLower)) {
+        const firstFolderIdx = seenFolders.get(folderLower);
+        if (firstFolderIdx !== undefined) {
+          errs[`subProjects.${firstFolderIdx}.name`] =
+            "That sub-project folder is already used in this project.";
           errs[`subProjects.${idx}.name`] =
             "That sub-project folder is already used in this project.";
         } else {
-          seenFolders.add(folderLower);
+          seenFolders.set(folderLower, idx);
         }
       }
     });
@@ -327,9 +335,19 @@ export function NewProject({
                     value={abv}
                     placeholder="e.g. MRH"
                     onChange={(e) => {
-                      setAbv(e.target.value.toUpperCase());
+                      const el = e.currentTarget;
+                      const pos = el.selectionStart;
+                      const next = el.value.toUpperCase();
+                      setAbv(next);
                       clearServerError("abv");
                       clearServerError("projectId");
+                      if (pos !== null && next.length === el.value.length) {
+                        requestAnimationFrame(() => {
+                          if (document.activeElement === el) {
+                            el.setSelectionRange(pos, pos);
+                          }
+                        });
+                      }
                     }}
                     onBlur={() => markTouched("abv")}
                   />
@@ -455,12 +473,17 @@ export function NewProject({
 
           <div className="new-project-footer">
             <div className="new-project-footer-inner">
-              <button type="submit" className="btn btn-primary btn-main">
-                Create project
+              <button
+                type="submit"
+                className="btn btn-primary btn-main"
+                disabled={creating}
+              >
+                {creating ? "Creating..." : "Create project"}
               </button>
               <button
                 type="button"
                 className="btn btn-danger-tint btn-main"
+                disabled={creating}
                 onClick={onCancel}
               >
                 Cancel

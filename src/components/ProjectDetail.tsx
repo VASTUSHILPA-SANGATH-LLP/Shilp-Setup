@@ -16,6 +16,7 @@ import {
   createMissingFolders,
   deleteProject,
   deleteSubproject,
+  fileManagerLabel,
   getProjectTree,
   isCommandError,
   PreviewTree,
@@ -24,7 +25,6 @@ import {
   projectStatus,
   recreateProjectFolders,
   recreateSubprojectFolders,
-  removeProject,
   renameProject,
   renameSubproject,
   revealInFinder,
@@ -111,7 +111,6 @@ export function ProjectDetail({
   const [subRenameServerError, setSubRenameServerError] = useState<string | null>(null);
   const [subRenamingBusy, setSubRenamingBusy] = useState(false);
 
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmDeleteDiskOpen, setConfirmDeleteDiskOpen] = useState(false);
   const [confirmDeleteSub, setConfirmDeleteSub] = useState<{
     folderName: string;
@@ -121,6 +120,8 @@ export function ProjectDetail({
 
   const [treeOpen, setTreeOpen] = useState(false);
   const [diskTree, setDiskTree] = useState<PreviewTree | null>(null);
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState<string | null>(null);
   const [treeOverrides, setTreeOverrides] = useState<Record<string, boolean>>(
     {},
   );
@@ -150,6 +151,14 @@ export function ProjectDetail({
     setRenameValue("");
     setRenameTouched(false);
     setRenameServerError(null);
+    setEditingIdOpen(false);
+    setProjectIdValue("");
+    setIdTouched(false);
+    setIdServerError(null);
+    setEditingAbvOpen(false);
+    setAbvValue("");
+    setAbvTouched(false);
+    setAbvServerError(null);
     setAddingOpen(false);
     setSubId("");
     setSubName("");
@@ -157,14 +166,24 @@ export function ProjectDetail({
     setSubmitAttempted(false);
     setServerErrors({});
     setEditingSubFolder(null);
+    setSubRenameIdValue("");
     setSubRenameValue("");
     setSubRenameTouched(false);
     setSubRenameServerError(null);
-    setConfirmOpen(false);
+    setConfirmDeleteDiskOpen(false);
+    setConfirmDeleteSub(null);
     setStatus(null);
     setDiskTree(null);
+    setTreeLoading(false);
+    setTreeError(null);
     setTreeOverrides({});
   }, [project.uuid]);
+
+  useEffect(() => {
+    if (!inlineSuccess) return;
+    const timer = window.setTimeout(() => setInlineSuccess(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [inlineSuccess]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -193,12 +212,24 @@ export function ProjectDetail({
   useEffect(() => {
     if (!treeOpen) return;
     let active = true;
+    setTreeLoading(true);
+    setTreeError(null);
     void getProjectTree(project.uuid)
       .then((tree) => {
         if (active) setDiskTree(tree);
       })
-      .catch(() => {
-        if (active) setDiskTree(null);
+      .catch((err) => {
+        if (active) {
+          setDiskTree(null);
+          setTreeError(
+            isCommandError(err)
+              ? err.message
+              : "Couldn't load folder tree.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setTreeLoading(false);
       });
     return () => {
       active = false;
@@ -210,15 +241,16 @@ export function ProjectDetail({
   }
 
   useEffect(() => {
-    if (!confirmOpen) return;
+    if (!confirmDeleteDiskOpen && !confirmDeleteSub) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setConfirmOpen(false);
+        setConfirmDeleteDiskOpen(false);
+        setConfirmDeleteSub(null);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmOpen]);
+  }, [confirmDeleteDiskOpen, confirmDeleteSub]);
 
   const clientErrors = useMemo(() => {
     const errs: Record<string, string> = {};
@@ -261,9 +293,10 @@ export function ProjectDetail({
 
   async function handleOpenFinder() {
     setBannerError(null);
+    const sep = projectsRoot && projectsRoot.includes("\\") ? "\\" : "/";
     const targetPath =
       status?.projectPath ??
-      (projectsRoot ? `${projectsRoot}/${project.folderName}` : "");
+      (projectsRoot ? `${projectsRoot.replace(/[/\\]+$/, "")}${sep}${project.folderName}` : "");
     if (!targetPath) return;
 
     try {
@@ -297,6 +330,7 @@ export function ProjectDetail({
     setTouched({});
     setSubmitAttempted(false);
     setServerErrors({});
+    setBannerError(null);
   }
 
   async function handleAddSubmit(e: FormEvent) {
@@ -341,30 +375,6 @@ export function ProjectDetail({
       }
     } finally {
       setAddingBusy(false);
-    }
-  }
-
-  async function handleConfirmRemove() {
-    if (removing) return;
-    setRemoving(true);
-    setBannerError(null);
-    try {
-      await removeProject(project.uuid);
-      setConfirmOpen(false);
-      await onRemoved();
-    } catch (err) {
-      setConfirmOpen(false);
-      setBannerError(
-        isCommandError(err)
-          ? err
-          : {
-              message: "Couldn't remove project from list.",
-              path: null,
-              fieldErrors: [],
-            },
-      );
-    } finally {
-      setRemoving(false);
     }
   }
 
@@ -453,13 +463,41 @@ export function ProjectDetail({
     }
   }
 
+  function validateSubEdit(currentFolderName: string): string | null {
+    const idErr = validateId(subRenameIdValue, "Enter a sub-project ID.");
+    if (idErr) return idErr;
+    const nameErr = validateSubProjectName(subRenameValue);
+    if (nameErr) return nameErr;
+
+    const idLower = sanitizeSpaces(subRenameIdValue).value.toLowerCase();
+    const curLower = currentFolderName.normalize("NFC").toLowerCase();
+    const dupId = project.subProjects.some(
+      (sp) =>
+        sp.folderName.normalize("NFC").toLowerCase() !== curLower &&
+        sp.subId.trim().length > 0 &&
+        sp.subId.normalize("NFC").toLowerCase() === idLower,
+    );
+    if (dupId) return "That ID is already used in this project.";
+
+    const candidateFolder = formatSubProjectFolderName(
+      subRenameIdValue,
+      subRenameValue,
+    ).toLowerCase();
+    const dupFolder = project.subProjects.some(
+      (sp) =>
+        sp.folderName.normalize("NFC").toLowerCase() !== curLower &&
+        sp.folderName.normalize("NFC").toLowerCase() === candidateFolder,
+    );
+    if (dupFolder) return "That sub-project folder is already used in this project.";
+    return null;
+  }
+
   async function handleSubRenameSubmit(e: FormEvent, folderName: string) {
     e.preventDefault();
     setSubRenameTouched(true);
     setSubRenameServerError(null);
-    const idErr = validateId(subRenameIdValue, "Enter a sub-project ID.");
-    const nameErr = validateSubProjectName(subRenameValue);
-    if (idErr || nameErr) return;
+    const clientErr = validateSubEdit(folderName);
+    if (clientErr) return;
     if (subRenamingBusy) return;
 
     setSubRenamingBusy(true);
@@ -798,7 +836,7 @@ export function ProjectDetail({
               onClick={handleOpenFinder}
             >
               <Folder size={14} />
-              Open in Finder
+              {fileManagerLabel()}
             </button>
           </div>
         </div>
@@ -910,8 +948,18 @@ export function ProjectDetail({
                     }`}
                     value={abvValue}
                     onChange={(e) => {
-                      setAbvValue(e.target.value.toUpperCase());
+                      const el = e.currentTarget;
+                      const pos = el.selectionStart;
+                      const next = el.value.toUpperCase();
+                      setAbvValue(next);
                       setAbvServerError(null);
+                      if (pos !== null && next.length === el.value.length) {
+                        requestAnimationFrame(() => {
+                          if (document.activeElement === el) {
+                            el.setSelectionRange(pos, pos);
+                          }
+                        });
+                      }
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setEditingAbvOpen(false);
@@ -1024,6 +1072,7 @@ export function ProjectDetail({
                 className="btn btn-secondary subprojects-add-btn"
                 onClick={() => {
                   setInlineSuccess(null);
+                  setBannerError(null);
                   setAddingOpen(true);
                 }}
               >
@@ -1108,12 +1157,17 @@ export function ProjectDetail({
                 onBlur={() => setTouched((prev) => ({ ...prev, name: true }))}
               />
 
-              <button type="submit" className="btn btn-primary">
-                Add
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={addingBusy}
+              >
+                {addingBusy ? "Adding..." : "Add"}
               </button>
               <button
                 type="button"
                 className="btn btn-secondary"
+                disabled={addingBusy}
                 onClick={resetInlineForm}
               >
                 Cancel
@@ -1138,163 +1192,168 @@ export function ProjectDetail({
             <span>Folder</span>
             <span aria-hidden="true" />
           </div>
-          {project.subProjects.map((sp) => {
-            const counts = statusByFolder.get(sp.folderName);
-            const spMissingFolder = Boolean(sp.missing || counts?.missing);
-            const isEditing = editingSubFolder === sp.folderName;
-            const rowRenameErr = isEditing
-              ? subRenameServerError ??
-                (subRenameTouched
-                  ? validateId(subRenameIdValue, "Enter a sub-project ID.") ??
-                    validateSubProjectName(subRenameValue)
-                  : null)
-              : null;
+          {project.subProjects.length === 0 ? (
+            <div className="detail-subprojects-empty">
+              No sub-projects yet. Click &ldquo;Add sub-project&rdquo; above to create one.
+            </div>
+          ) : (
+            project.subProjects.map((sp) => {
+              const counts = statusByFolder.get(sp.folderName);
+              const spMissingFolder = Boolean(sp.missing || counts?.missing);
+              const isEditing = editingSubFolder === sp.folderName;
+              const rowRenameErr = isEditing
+                ? subRenameServerError ??
+                  (subRenameTouched ? validateSubEdit(sp.folderName) : null)
+                : null;
 
-            return (
-              <div key={sp.folderName} className="detail-subproject-row">
-                {isEditing ? (
-                  <input
-                    aria-label={`Edit ID for ${sp.name}`}
-                    type="text"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    className={`text-input sub-edit-id-input${rowRenameErr ? " has-error" : ""}`}
-                    value={subRenameIdValue}
-                    onChange={(e) => {
-                      setSubRenameIdValue(e.target.value);
-                      setSubRenameServerError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") setEditingSubFolder(null);
-                    }}
-                    onBlur={() => setSubRenameTouched(true)}
-                  />
-                ) : (
-                  <span className="detail-sub-id">{sp.subId}</span>
-                )}
-                {isEditing ? (
-                  <form
-                    className="sub-rename-form"
-                    onSubmit={(e) => void handleSubRenameSubmit(e, sp.folderName)}
-                    noValidate
-                  >
-                    <div className="sub-rename-row">
-                      <input
-                        aria-label={`Rename ${sp.name}`}
-                        type="text"
-                        autoFocus
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                        className={`text-input${rowRenameErr ? " has-error" : ""}`}
-                        value={subRenameValue}
-                        onChange={(e) => {
-                          const el = e.currentTarget;
-                          const pos = el.selectionStart;
-                          const next = capitalizeLiveWords(el.value);
-                          setSubRenameValue(next);
-                          setSubRenameServerError(null);
-                          if (pos !== null && next.length === el.value.length) {
-                            requestAnimationFrame(() => {
-                              if (document.activeElement === el) {
-                                el.setSelectionRange(pos, pos);
-                              }
-                            });
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setEditingSubFolder(null);
-                        }}
-                        onBlur={() => setSubRenameTouched(true)}
-                      />
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-inline-icon"
-                        aria-label="Save sub-project"
-                        title="Save"
-                        disabled={subRenamingBusy}
-                      >
-                        <Check size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-inline-icon"
-                        aria-label="Cancel"
-                        title="Cancel"
-                        onClick={() => setEditingSubFolder(null)}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                    {rowRenameErr && (
-                      <span className="field-error">{rowRenameErr}</span>
-                    )}
-                  </form>
-                ) : (
-                  <>
-                    <span className="detail-sub-name-cell">
-                      <span>{sp.name}</span>
-                      {sp.namingWarning && (
-                        <span className="naming-warning-pill" title={sp.namingWarning}>
-                          !
-                        </span>
+              return (
+                <div key={sp.folderName} className="detail-subproject-row">
+                  {isEditing ? (
+                    <form
+                      className="sub-rename-form"
+                      onSubmit={(e) => void handleSubRenameSubmit(e, sp.folderName)}
+                      noValidate
+                    >
+                      <div className="sub-rename-row">
+                        <input
+                          aria-label={`Edit ID for ${sp.name}`}
+                          type="text"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          placeholder="ID"
+                          className={`text-input sub-edit-id-input${rowRenameErr ? " has-error" : ""}`}
+                          value={subRenameIdValue}
+                          onChange={(e) => {
+                            setSubRenameIdValue(e.target.value);
+                            setSubRenameServerError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setEditingSubFolder(null);
+                          }}
+                          onBlur={() => setSubRenameTouched(true)}
+                        />
+                        <input
+                          aria-label={`Rename ${sp.name}`}
+                          type="text"
+                          autoFocus
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          placeholder="Sub-project name"
+                          className={`text-input${rowRenameErr ? " has-error" : ""}`}
+                          value={subRenameValue}
+                          onChange={(e) => {
+                            const el = e.currentTarget;
+                            const pos = el.selectionStart;
+                            const next = capitalizeLiveWords(el.value);
+                            setSubRenameValue(next);
+                            setSubRenameServerError(null);
+                            if (pos !== null && next.length === el.value.length) {
+                              requestAnimationFrame(() => {
+                                if (document.activeElement === el) {
+                                  el.setSelectionRange(pos, pos);
+                                }
+                              });
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setEditingSubFolder(null);
+                          }}
+                          onBlur={() => setSubRenameTouched(true)}
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-inline-icon"
+                          aria-label="Save sub-project"
+                          title="Save"
+                          disabled={subRenamingBusy}
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-inline-icon"
+                          aria-label="Cancel"
+                          title="Cancel"
+                          disabled={subRenamingBusy}
+                          onClick={() => setEditingSubFolder(null)}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                      {rowRenameErr && (
+                        <span className="field-error">{rowRenameErr}</span>
                       )}
-                    </span>
-                    <span
-                      className={`detail-sub-folder${spMissingFolder ? " is-danger" : ""}`}
-                      title={spMissingFolder ? "Can't find folder" : sp.folderName}
-                    >
-                      {spMissingFolder ? "Can't find folder" : sp.folderName}
-                    </span>
-                  </>
-                )}
-                <div className="detail-row-actions">
-                  {spMissingFolder && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-inline-create"
-                      disabled={repairBusy}
-                      onClick={() => void handleRecreateSubproject(sp.folderName, sp.name)}
-                    >
-                      Create
-                    </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="detail-sub-id">{sp.subId}</span>
+                      <span className="detail-sub-name-cell">
+                        <span className="detail-sub-name-text" title={sp.name}>
+                          {sp.name}
+                        </span>
+                        {sp.namingWarning && (
+                          <span className="naming-warning-pill" title={sp.namingWarning}>
+                            !
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`detail-sub-folder${spMissingFolder ? " is-danger" : ""}`}
+                        title={spMissingFolder ? "Can't find folder" : sp.folderName}
+                      >
+                        {spMissingFolder ? "Can't find folder" : sp.folderName}
+                      </span>
+                      <div className="detail-row-actions">
+                        {spMissingFolder && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-inline-create"
+                            disabled={repairBusy}
+                            onClick={() => void handleRecreateSubproject(sp.folderName, sp.name)}
+                          >
+                            Create
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-row-rename"
+                          aria-label={`Edit ${sp.name}`}
+                          title="Edit sub-project"
+                          onClick={() => {
+                            setSubRenameServerError(null);
+                            setSubRenameTouched(false);
+                            setSubRenameIdValue(sp.subId);
+                            setSubRenameValue(capitalizeLiveWords(sp.name));
+                            setEditingSubFolder(sp.folderName);
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-row-rename is-danger"
+                          aria-label={`Delete ${sp.name}`}
+                          title="Move sub-project folder to Trash"
+                          onClick={() =>
+                            setConfirmDeleteSub({
+                              folderName: sp.folderName,
+                              name: sp.name,
+                            })
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    className="btn-row-rename"
-                    aria-label={`Edit ${sp.name}`}
-                    title="Edit sub-project"
-                    onClick={() => {
-                      setSubRenameServerError(null);
-                      setSubRenameTouched(false);
-                      setSubRenameIdValue(sp.subId);
-                      setSubRenameValue(capitalizeLiveWords(sp.name));
-                      setEditingSubFolder(sp.folderName);
-                    }}
-                  >
-                    <Pencil size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-row-rename is-danger"
-                    aria-label={`Delete ${sp.name}`}
-                    title="Delete sub-project folder"
-                    onClick={() =>
-                      setConfirmDeleteSub({
-                        folderName: sp.folderName,
-                        name: sp.name,
-                      })
-                    }
-                  >
-                    <Trash2 size={12} />
-                  </button>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         {status && status.extraFolders.length > 0 && (
@@ -1315,45 +1374,6 @@ export function ProjectDetail({
           </div>
         )}
 
-        {confirmOpen && (
-          <div
-            className="dialog-backdrop"
-            onClick={() => setConfirmOpen(false)}
-          >
-            <div
-              className="dialog-card"
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <h2 className="dialog-title">
-                Remove &ldquo;{project.name}&rdquo;?
-              </h2>
-              <p className="dialog-message">
-                Removing only hides this project in Shilp Setup. Your folders
-                stay on your Mac.
-              </p>
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  autoFocus
-                  className="btn btn-secondary"
-                  onClick={() => setConfirmOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={handleConfirmRemove}
-                >
-                  Remove
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {confirmDeleteDiskOpen && (
           <div
             className="dialog-backdrop"
@@ -1363,20 +1383,22 @@ export function ProjectDetail({
               className="dialog-card"
               role="dialog"
               aria-modal="true"
+              aria-labelledby="delete-project-dialog-title"
               onClick={(e) => e.stopPropagation()}
             >
-              <h2 className="dialog-title">
-                Delete &ldquo;{project.name}&rdquo; from disk?
+              <h2 id="delete-project-dialog-title" className="dialog-title">
+                Delete &ldquo;{project.name}&rdquo;?
               </h2>
               <p className="dialog-message">
-                This permanently deletes {project.folderName} and all folders and
-                files inside it.
+                This moves {project.folderName} and all folders and files inside
+                it to your Trash / Recycle Bin.
               </p>
               <div className="dialog-actions">
                 <button
                   type="button"
                   autoFocus
                   className="btn btn-secondary"
+                  disabled={removing}
                   onClick={() => setConfirmDeleteDiskOpen(false)}
                 >
                   Cancel
@@ -1384,9 +1406,10 @@ export function ProjectDetail({
                 <button
                   type="button"
                   className="btn btn-danger"
+                  disabled={removing}
                   onClick={handleConfirmDeleteFromDisk}
                 >
-                  Delete folders
+                  {removing ? "Deleting..." : "Move to Trash"}
                 </button>
               </div>
             </div>
@@ -1402,20 +1425,22 @@ export function ProjectDetail({
               className="dialog-card"
               role="dialog"
               aria-modal="true"
+              aria-labelledby="delete-sub-dialog-title"
               onClick={(e) => e.stopPropagation()}
             >
-              <h2 className="dialog-title">
+              <h2 id="delete-sub-dialog-title" className="dialog-title">
                 Delete &ldquo;{confirmDeleteSub.name}&rdquo;?
               </h2>
               <p className="dialog-message">
-                This permanently deletes the folder {confirmDeleteSub.folderName} and
-                everything inside it from disk.
+                This moves the folder {confirmDeleteSub.folderName} and
+                everything inside it to your Trash / Recycle Bin.
               </p>
               <div className="dialog-actions">
                 <button
                   type="button"
                   autoFocus
                   className="btn btn-secondary"
+                  disabled={removing}
                   onClick={() => setConfirmDeleteSub(null)}
                 >
                   Cancel
@@ -1423,9 +1448,10 @@ export function ProjectDetail({
                 <button
                   type="button"
                   className="btn btn-danger"
+                  disabled={removing}
                   onClick={handleConfirmDeleteSub}
                 >
-                  Delete folder
+                  {removing ? "Deleting..." : "Move to Trash"}
                 </button>
               </div>
             </div>
@@ -1454,7 +1480,13 @@ export function ProjectDetail({
             </div>
           </div>
           <div className="preview-tree-scroll">
-            {diskTree && (
+            {treeLoading && !diskTree ? (
+              <div className="sidebar-empty">Loading folders...</div>
+            ) : treeError ? (
+              <div className="field-error" style={{ padding: "4px 8px" }}>
+                {treeError}
+              </div>
+            ) : diskTree ? (
               <FolderTreeNode
                 node={diskTree.root}
                 depth={0}
@@ -1462,7 +1494,7 @@ export function ProjectDetail({
                 overrides={treeOverrides}
                 onToggle={handleToggleTreeNode}
               />
-            )}
+            ) : null}
           </div>
         </aside>
       )}

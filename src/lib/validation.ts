@@ -1,4 +1,14 @@
 const DISALLOWED_CHARS = new Set(["/", "\\", ":", "*", "?", '"', "<", ">", "|"]);
+const WINDOWS_RESERVED_NAMES = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]);
+
+function isWindowsReservedName(s: string): boolean {
+  const base = s.split(".")[0].trim().toUpperCase();
+  return WINDOWS_RESERVED_NAMES.has(base);
+}
 
 function hasControlChars(str: string): boolean {
   for (let i = 0; i < str.length; i += 1) {
@@ -24,7 +34,7 @@ export function sanitizeSpaces(raw: string): { value: string; error: string | nu
 }
 
 function checkDisallowedFolderChars(s: string): string | null {
-  if (s.startsWith(".") || s.endsWith(".")) {
+  if (s === "." || s === ".." || s.startsWith(".") || s.endsWith(".")) {
     return "Cannot start or end with a dot.";
   }
   for (const ch of s) {
@@ -32,7 +42,18 @@ function checkDisallowedFolderChars(s: string): string | null {
       return 'Cannot contain / \\ : * ? " < > |.';
     }
   }
+  if (isWindowsReservedName(s)) {
+    return "That name is reserved by Windows.";
+  }
   return null;
+}
+
+export function validateFolderSegment(raw: string): string | null {
+  const { value, error } = sanitizeSpaces(raw);
+  if (error) return error;
+  if (value.length === 0) return "Enter a folder name.";
+  if ([...value].length > 80) return "Use 80 characters or fewer.";
+  return checkDisallowedFolderChars(value);
 }
 
 export function validateUserName(raw: string): string | null {
@@ -62,6 +83,9 @@ export function validateAbv(raw: string): string | null {
   if (upper.length < 2 || upper.length > 8) {
     return "Use 2 to 8 characters.";
   }
+  if (isWindowsReservedName(upper)) {
+    return "That abbreviation is reserved by Windows.";
+  }
   return null;
 }
 
@@ -75,6 +99,9 @@ export function validateId(raw: string, emptyMsg: string): string | null {
   if (value.length > 12) {
     return "Use 12 characters or fewer.";
   }
+  if (isWindowsReservedName(value)) {
+    return "That ID is reserved by Windows.";
+  }
   return null;
 }
 
@@ -83,7 +110,11 @@ export function validateSubProjectName(raw: string): string | null {
   if (error) return error;
   if (value.length === 0) return "Enter a sub-project name.";
   if ([...value].length > 60) return "Use 60 characters or fewer.";
-  return checkDisallowedFolderChars(value);
+  const charErr = checkDisallowedFolderChars(value);
+  if (charErr) return charErr;
+  const words = value.split(/[ _]+/).filter((w) => w.length > 0);
+  if (words.length === 0) return "Enter a sub-project name.";
+  return null;
 }
 
 function capitalizeWord(word: string): string {
@@ -98,15 +129,19 @@ export function capitalizeLiveWords(raw: string): string {
   });
 }
 
-export function formatSubProjectFolderName(subId: string, name: string): string {
-  const idClean = sanitizeSpaces(subId).value;
-  const words = name
+export function formatFolderWords(raw: string): string {
+  return raw
     .normalize("NFC")
     .trim()
     .split(/[ _]+/)
     .filter((w) => w.length > 0)
     .map(capitalizeWord)
     .join("_");
+}
+
+export function formatSubProjectFolderName(subId: string, name: string): string {
+  const idClean = sanitizeSpaces(subId).value;
+  const words = formatFolderWords(name);
   return `${idClean}_${words}`;
 }
 
@@ -115,4 +150,3 @@ export function formatProjectFolderName(projectId: string, abv: string): string 
   const abvClean = sanitizeSpaces(abv).value.toUpperCase();
   return `${idClean}_${abvClean}`;
 }
-

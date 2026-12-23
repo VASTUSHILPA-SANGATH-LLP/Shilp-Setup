@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./App.css";
@@ -17,6 +17,7 @@ import {
   CreateProjectResult,
   getState,
   isCommandError,
+  isMacPlatform,
   recreateProjectsRoot,
   saveProfile,
 } from "./lib/api";
@@ -30,14 +31,17 @@ type ViewState =
 function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
   const [loadError, setLoadError] = useState<CommandError | null>(null);
+  const [actionError, setActionError] = useState<CommandError | null>(null);
   const [view, setView] = useState<ViewState>({ kind: "empty" });
   const [lastProjectUuid, setLastProjectUuid] = useState<string | null>(null);
   const [syncTick, setSyncTick] = useState(0);
+  const [syncing, setSyncing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
   const refreshState = useCallback(
     async (initial = false): Promise<AppState | null> => {
+      setSyncing(true);
       try {
         const next = await getState();
         setAppState(next);
@@ -62,14 +66,15 @@ function App() {
           });
         }
         return null;
+      } finally {
+        setSyncing(false);
       }
     },
     [],
   );
 
   useEffect(() => {
-    const isMac = navigator.platform.toUpperCase().includes("MAC");
-    if (isMac) {
+    if (isMacPlatform()) {
       document.documentElement.dataset.platform = "macos";
     }
     void refreshState(true);
@@ -108,6 +113,9 @@ function App() {
   useEffect(() => {
     if (!profileReady) return;
     function handleShortcut(e: KeyboardEvent) {
+      if (settingsOpen || templateModalOpen || document.querySelector('[role="dialog"]')) {
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setView({ kind: "new" });
@@ -115,7 +123,7 @@ function App() {
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [profileReady]);
+  }, [profileReady, settingsOpen, templateModalOpen]);
 
   if (loadError) {
     return (
@@ -131,13 +139,24 @@ function App() {
               )}
             </div>
           </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={() => void refreshState(true)}
+          >
+            Retry
+          </button>
         </div>
       </main>
     );
   }
 
   if (!appState) {
-    return <main className="app-shell" />;
+    return (
+      <main className="app-shell app-shell-loading">
+        <span className="sidebar-empty">Loading workspace...</span>
+      </main>
+    );
   }
 
   if (!appState.profile) {
@@ -159,6 +178,7 @@ function App() {
       : null;
 
   async function handleChangeNamedFolder() {
+    setActionError(null);
     try {
       const selected = await open({
         directory: true,
@@ -170,20 +190,33 @@ function App() {
         await refreshState(true);
       }
     } catch (err) {
-      if (isCommandError(err)) {
-        setLoadError(err);
-      }
+      setActionError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't switch Named Folder. Check folder permissions.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
     }
   }
 
   async function handleRecreateNamedFolder() {
+    setActionError(null);
     try {
       await recreateProjectsRoot();
       await refreshState(true);
     } catch (err) {
-      if (isCommandError(err)) {
-        setLoadError(err);
-      }
+      setActionError(
+        isCommandError(err)
+          ? err
+          : {
+              message: "Couldn't create Named Folder. Check parent folder permissions.",
+              path: null,
+              fieldErrors: [],
+            },
+      );
     }
   }
 
@@ -193,6 +226,7 @@ function App() {
         projects={appState.projects}
         selectedProjectUuid={selectedProjectUuid}
         isNewProjectOpen={view.kind === "new"}
+        syncing={syncing}
         onSelectProject={(uuid) => {
           setLastProjectUuid(uuid);
           setView({ kind: "detail", projectUuid: uuid });
@@ -211,6 +245,23 @@ function App() {
 
       <main className="main-area">
         <div className="main-drag-strip" data-tauri-drag-region />
+        {actionError && (
+          <div className="sync-warning-strip" role="alert">
+            <AlertTriangle size={14} className="error-banner-icon" />
+            <span className="sync-warning-text">
+              {actionError.message}
+              {actionError.path ? ` (${actionError.path})` : ""}
+            </span>
+            <button
+              type="button"
+              className="btn-row-rename"
+              aria-label="Dismiss error"
+              onClick={() => setActionError(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
         {appState.syncWarning && (
           <div className="sync-warning-strip" role="status">
             <AlertTriangle size={14} className="error-banner-icon" />
@@ -238,6 +289,7 @@ function App() {
         {view.kind === "new" ? (
           <NewProject
             existingProjectFolders={existingFolders}
+            syncTick={syncTick}
             onCreated={async (result) => {
               await refreshState(false);
               setView({ kind: "created", result });

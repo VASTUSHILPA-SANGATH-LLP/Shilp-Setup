@@ -3,6 +3,7 @@ import { AlertTriangle, Check } from "lucide-react";
 import {
   CommandError,
   CreateProjectResult,
+  fileManagerLabel,
   isCommandError,
   revealInFinder,
 } from "../lib/api";
@@ -68,7 +69,7 @@ export function ProjectCreated({ result, onDone }: ProjectCreatedProps) {
             className="btn btn-primary"
             onClick={handleOpen}
           >
-            Open in Finder
+            {fileManagerLabel()}
           </button>
           <button
             type="button"
