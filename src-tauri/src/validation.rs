@@ -156,8 +156,14 @@ pub fn validate_abv(raw: &str) -> Result<String, String> {
         return Err("Enter an abbreviation.".to_string());
     }
     let upper = clean.to_uppercase();
-    if !upper.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("Use letters and digits only.".to_string());
+    if upper.starts_with('.') || upper.ends_with('.') {
+        return Err("Cannot start or end with a dot.".to_string());
+    }
+    if !upper
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("Use letters, digits, -, _, or . only.".to_string());
     }
     let len = upper.chars().count();
     if !(2..=8).contains(&len) {
@@ -230,7 +236,13 @@ pub fn parse_project_folder_name(folder_name: &str) -> Option<(String, String)> 
         return None;
     }
     let abv_len = abv_part.chars().count();
-    if !(2..=8).contains(&abv_len) || !abv_part.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if !(2..=8).contains(&abv_len)
+        || abv_part.starts_with('.')
+        || abv_part.ends_with('.')
+        || !abv_part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
         return None;
     }
     Some((id_part.to_string(), abv_part.to_uppercase()))
@@ -307,13 +319,6 @@ pub fn validate_project_input(
     } else {
         String::new()
     };
-
-    if input.sub_projects.is_empty() {
-        errors.push(FieldError {
-            field: "subProjects".to_string(),
-            message: "Add at least one sub-project.".to_string(),
-        });
-    }
 
     let mut seen_sub_ids: HashSet<String> = HashSet::new();
     let mut seen_sub_folders: HashSet<String> = HashSet::new();

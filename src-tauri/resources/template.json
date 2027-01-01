@@ -169,49 +169,74 @@
         "name": "03_Presentations",
         "children": [
           {
-            "name": "01_Design_Presentations",
+            "name": "01_Exports",
+            "children": []
+          },
+          {
+            "name": "02_Working",
             "children": [
               {
-                "name": "01_Latest",
+                "name": "01_KEY",
                 "children": [
                   {
-                    "name": "01_PSD",
-                    "children": []
-                  },
-                  {
-                    "name": "02_JPEGs",
-                    "children": []
-                  },
-                  {
-                    "name": "03_INDESIGN",
-                    "children": []
-                  },
-                  {
-                    "name": "04_CAD",
-                    "children": []
-                  },
-                  {
-                    "name": "05_PLN",
+                    "name": "YYMMDD_FILE_NAME",
                     "children": []
                   }
                 ]
               },
               {
-                "name": "02_Temporary",
-                "children": []
-              }
-            ]
-          },
-          {
-            "name": "02_Finishing_Schemes",
-            "children": [
-              {
-                "name": "01_Exports",
-                "children": []
+                "name": "02_JPEGs",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
-                "name": "02_Working",
-                "children": []
+                "name": "03_INDESIGN",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "04_CAD",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "05_PLN",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "06_PSD",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "07_PDF",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               }
             ]
           }
@@ -223,50 +248,153 @@
       },
       {
         "name": "05_Renders",
-        "children": []
+        "children": [
+          {
+            "name": "01_Exports",
+            "children": []
+          },
+          {
+            "name": "02_Working",
+            "children": [
+              {
+                "name": "01_KEY",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "02_JPEGs",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "03_INDESIGN",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "04_CAD",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "05_PLN",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "06_PSD",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "07_PDF",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       {
         "name": "06_Reports",
         "children": [
           {
-            "name": "01_Latest",
+            "name": "01_Exports",
+            "children": []
+          },
+          {
+            "name": "02_Working",
             "children": [
               {
-                "name": "01_PSD",
-                "children": []
+                "name": "01_KEY",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
                 "name": "02_JPEGs",
-                "children": []
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
                 "name": "03_INDESIGN",
-                "children": []
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
                 "name": "04_CAD",
-                "children": []
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
                 "name": "05_PLN",
-                "children": []
-              }
-            ]
-          },
-          {
-            "name": "02_Temporary",
-            "children": [
-              {
-                "name": "01_PSD",
-                "children": []
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
-                "name": "02_JPEGs",
-                "children": []
+                "name": "06_PSD",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               },
               {
-                "name": "03_INDESIGN",
-                "children": []
+                "name": "07_PDF",
+                "children": [
+                  {
+                    "name": "YYMMDD_FILE_NAME",
+                    "children": []
+                  }
+                ]
               }
             ]
           }

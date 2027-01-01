@@ -9,10 +9,10 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::fs_ops::{
-    check_subproject_status, create_and_verify_subprojects_with_template, create_tree_folder_on_disk,
-    delete_tree_folder_on_disk, list_visible_subdirs, move_to_trash_or_delete,
-    read_project_disk_tree, rename_dir_safe, rename_tree_folder_on_disk, user_projects_root,
-    verify_root_writable, CreationCounts, FsOpError, PreviewTree,
+    check_flat_project_status, check_subproject_status, create_and_verify_subprojects_with_template,
+    create_tree_folder_on_disk, delete_tree_folder_on_disk, list_visible_subdirs,
+    move_to_trash_or_delete, read_project_disk_tree, rename_dir_safe, rename_tree_folder_on_disk,
+    user_projects_root, verify_root_writable, CreationCounts, FsOpError, PreviewTree,
 };
 use crate::template::load_template_for_data_dir;
 use crate::validation::{
@@ -473,12 +473,22 @@ pub fn recreate_projects_root_in_dir(data_dir: &Path) -> Result<AppState, Comman
 fn sync_subprojects_for_project(
     project_dir: &Path,
     sub_projects: &mut Vec<SubProjectRecord>,
+    template_top_level: &HashSet<String>,
     now: &str,
 ) -> bool {
     let disk_sub_dirs = match list_visible_subdirs(project_dir) {
         Ok(dirs) => dirs,
         Err(_) => return false,
     };
+
+    // Flat project (no sub-projects): template folders sit directly in project_dir.
+    if sub_projects.is_empty()
+        && disk_sub_dirs
+            .iter()
+            .any(|d| template_top_level.contains(&normalize_nfc(d).to_lowercase()))
+    {
+        return false;
+    }
 
     let mut changed = false;
     let mut matched_disk_subs: HashSet<String> = HashSet::new();
@@ -520,7 +530,7 @@ fn sync_subprojects_for_project(
     let mut unregistered_valid: Vec<(String, String, String, Option<String>)> = Vec::new();
     for dir_name in &disk_sub_dirs {
         let key = normalize_nfc(dir_name).to_lowercase();
-        if matched_disk_subs.contains(&key) {
+        if matched_disk_subs.contains(&key) || template_top_level.contains(&key) {
             continue;
         }
         if let Some((sub_id, display_name)) = parse_subproject_folder_name(dir_name) {
@@ -734,10 +744,21 @@ pub fn sync_projects_in_dir(data_dir: &Path) -> Result<AppState, CommandError> {
         changed = true;
     }
 
+    let template_top_level: HashSet<String> = load_template_for_data_dir(data_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|node| normalize_nfc(&node.name).to_lowercase())
+        .collect();
+
     for proj in &mut registry.projects {
         if !proj.missing {
             let project_dir = projects_root.join(&proj.folder_name);
-            if sync_subprojects_for_project(&project_dir, &mut proj.sub_projects, &now) {
+            if sync_subprojects_for_project(
+                &project_dir,
+                &mut proj.sub_projects,
+                &template_top_level,
+                &now,
+            ) {
                 changed = true;
             }
         }
@@ -1302,39 +1323,46 @@ fn build_project_status(
     let mut total_extra = 0usize;
     let mut sub_statuses = Vec::with_capacity(project.sub_projects.len());
 
-    for sp in &project.sub_projects {
-        let counts = check_subproject_status(&project_dir, &sp.folder_name, &template);
-        total_expected += counts.expected;
-        total_existing += counts.existing;
-        total_extra += counts.extra;
-        sub_statuses.push(SubProjectStatus {
-            sub_id: sp.sub_id.clone(),
-            name: sp.name.clone(),
-            folder_name: sp.folder_name.clone(),
-            expected: counts.expected,
-            existing: counts.existing,
-            extra: counts.extra,
-            missing: !project_exists || sp.missing || counts.missing,
-        });
-    }
-
     let mut extra_folders = Vec::new();
-    if project_exists {
-        if let Ok(disk_dirs) = list_visible_subdirs(&project_dir) {
-            let registered_subs: HashSet<String> = project
-                .sub_projects
-                .iter()
-                .map(|sp| normalize_nfc(&sp.folder_name).to_lowercase())
-                .collect();
-            for dir_name in disk_dirs {
-                let key = normalize_nfc(&dir_name).to_lowercase();
-                if !registered_subs.contains(&key) {
-                    extra_folders.push(dir_name);
+    if project.sub_projects.is_empty() {
+        let counts = check_flat_project_status(&project_dir, &template);
+        total_expected = counts.expected;
+        total_existing = counts.existing;
+        total_extra = counts.extra;
+    } else {
+        for sp in &project.sub_projects {
+            let counts = check_subproject_status(&project_dir, &sp.folder_name, &template);
+            total_expected += counts.expected;
+            total_existing += counts.existing;
+            total_extra += counts.extra;
+            sub_statuses.push(SubProjectStatus {
+                sub_id: sp.sub_id.clone(),
+                name: sp.name.clone(),
+                folder_name: sp.folder_name.clone(),
+                expected: counts.expected,
+                existing: counts.existing,
+                extra: counts.extra,
+                missing: !project_exists || sp.missing || counts.missing,
+            });
+        }
+
+        if project_exists {
+            if let Ok(disk_dirs) = list_visible_subdirs(&project_dir) {
+                let registered_subs: HashSet<String> = project
+                    .sub_projects
+                    .iter()
+                    .map(|sp| normalize_nfc(&sp.folder_name).to_lowercase())
+                    .collect();
+                for dir_name in disk_dirs {
+                    let key = normalize_nfc(&dir_name).to_lowercase();
+                    if !registered_subs.contains(&key) {
+                        extra_folders.push(dir_name);
+                    }
                 }
             }
         }
+        total_extra += extra_folders.len();
     }
-    total_extra += extra_folders.len();
 
     Ok(ProjectStatus {
         project_uuid: project.uuid.clone(),
@@ -1384,7 +1412,7 @@ pub fn create_missing_folders_in_dir(
         .map(|sp| sp.folder_name.clone())
         .collect();
 
-    if existing_subs.is_empty() {
+    if !registry.projects[idx].sub_projects.is_empty() && existing_subs.is_empty() {
         return Err(CommandError::with_path(
             "No existing sub-project folders found to repair.",
             Some(project_dir.display().to_string()),
@@ -1569,17 +1597,7 @@ pub fn recreate_project_folders_in_dir(
         .map(|s| s.folder_name.clone())
         .collect();
 
-    if sub_folders.is_empty() {
-        verify_root_writable(&root)?;
-        fs::create_dir_all(root.join(&project_folder)).map_err(|err| {
-            CommandError::with_path(
-                format!("Couldn't create project folder: {err}"),
-                Some(root.join(&project_folder).display().to_string()),
-            )
-        })?;
-    } else {
-        create_and_verify_subprojects_with_template(&root, &project_folder, &sub_folders, &template)?;
-    }
+    create_and_verify_subprojects_with_template(&root, &project_folder, &sub_folders, &template)?;
 
     let now = Utc::now().to_rfc3339();
     registry.projects[idx].missing = false;

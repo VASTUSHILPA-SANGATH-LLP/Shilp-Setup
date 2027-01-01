@@ -40,13 +40,11 @@ export function NewProject({
   onCreated,
   onCancel,
 }: NewProjectProps) {
-  const nextRowKey = useRef(2);
+  const nextRowKey = useRef(1);
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState("");
   const [abv, setAbv] = useState("");
-  const [subProjects, setSubProjects] = useState<SubRow[]>([
-    { key: 1, subId: "", name: "" },
-  ]);
+  const [subProjects, setSubProjects] = useState<SubRow[]>([]);
 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -187,7 +185,6 @@ export function NewProject({
   }
 
   function handleRemoveRow(key: number) {
-    if (subProjects.length <= 1) return;
     setSubProjects((prev) => prev.filter((row) => row.key !== key));
     setServerFieldErrors({});
   }
@@ -358,106 +355,113 @@ export function NewProject({
               <div className="field-group field-group-tight">
                 <span className="field-label">Sub-projects</span>
 
-                <div className="subproject-col-headers">
-                  <span className="subproject-col-heading">ID</span>
-                  <span className="subproject-col-heading">Name</span>
-                  <span aria-hidden="true" />
-                </div>
+                {subProjects.length === 0 ? (
+                  <p className="field-hint">
+                    No sub-projects added. Template folders will be created directly inside the project folder.
+                  </p>
+                ) : (
+                  <>
+                    <div className="subproject-col-headers">
+                      <span className="subproject-col-heading">ID</span>
+                      <span className="subproject-col-heading">Name</span>
+                      <span aria-hidden="true" />
+                    </div>
 
-                <div className="subproject-rows">
-                  {subProjects.map((row, idx) => {
-                    const idFieldKey = `subProjects.${idx}.subId`;
-                    const nameFieldKey = `subProjects.${idx}.name`;
-                    const idTouchedKey = `row-${row.key}-subId`;
-                    const nameTouchedKey = `row-${row.key}-name`;
-                    const rowIdErr = getError(idFieldKey, idTouchedKey);
-                    const rowNameErr = getError(nameFieldKey, nameTouchedKey);
+                    <div className="subproject-rows">
+                      {subProjects.map((row, idx) => {
+                        const idFieldKey = `subProjects.${idx}.subId`;
+                        const nameFieldKey = `subProjects.${idx}.name`;
+                        const idTouchedKey = `row-${row.key}-subId`;
+                        const nameTouchedKey = `row-${row.key}-name`;
+                        const rowIdErr = getError(idFieldKey, idTouchedKey);
+                        const rowNameErr = getError(nameFieldKey, nameTouchedKey);
 
-                    return (
-                      <div key={row.key} className="subproject-row-wrap">
-                        <div className="subproject-row">
-                          <input
-                            aria-label={`Sub-project ${idx + 1} ID`}
-                            type="text"
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="off"
-                            spellCheck={false}
-                            className={`text-input${rowIdErr ? " has-error" : ""}`}
-                            value={row.subId}
-                            placeholder="e.g. 101"
-                            onChange={(e) => {
-                              const nextId = e.target.value;
-                              setSubProjects((prev) =>
-                                prev.map((item) =>
-                                  item.key === row.key
-                                    ? { ...item, subId: nextId }
-                                    : item,
-                                ),
-                              );
-                              clearServerError(idFieldKey);
-                            }}
-                            onBlur={() => markTouched(idTouchedKey)}
-                          />
+                        return (
+                          <div key={row.key} className="subproject-row-wrap">
+                            <div className="subproject-row">
+                              <input
+                                aria-label={`Sub-project ${idx + 1} ID`}
+                                type="text"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                className={`text-input${rowIdErr ? " has-error" : ""}`}
+                                value={row.subId}
+                                placeholder="e.g. 101"
+                                onChange={(e) => {
+                                  const nextId = e.target.value;
+                                  setSubProjects((prev) =>
+                                    prev.map((item) =>
+                                      item.key === row.key
+                                        ? { ...item, subId: nextId }
+                                        : item,
+                                    ),
+                                  );
+                                  clearServerError(idFieldKey);
+                                }}
+                                onBlur={() => markTouched(idTouchedKey)}
+                              />
 
-                          <input
-                            aria-label={`Sub-project ${idx + 1} name`}
-                            type="text"
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="off"
-                            spellCheck={false}
-                            className={`text-input${rowNameErr ? " has-error" : ""}`}
-                            value={row.name}
-                            placeholder="e.g. Tower A"
-                            onChange={(e) => {
-                              const el = e.currentTarget;
-                              const pos = el.selectionStart;
-                              const nextName = capitalizeLiveWords(el.value);
-                              setSubProjects((prev) =>
-                                prev.map((item) =>
-                                  item.key === row.key
-                                    ? { ...item, name: nextName }
-                                    : item,
-                                ),
-                              );
-                              clearServerError(nameFieldKey);
-                              if (pos !== null && nextName.length === el.value.length) {
-                                requestAnimationFrame(() => {
-                                  if (document.activeElement === el) {
-                                    el.setSelectionRange(pos, pos);
+                              <input
+                                aria-label={`Sub-project ${idx + 1} name`}
+                                type="text"
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                className={`text-input${rowNameErr ? " has-error" : ""}`}
+                                value={row.name}
+                                placeholder="e.g. Tower A"
+                                onChange={(e) => {
+                                  const el = e.currentTarget;
+                                  const pos = el.selectionStart;
+                                  const nextName = capitalizeLiveWords(el.value);
+                                  setSubProjects((prev) =>
+                                    prev.map((item) =>
+                                      item.key === row.key
+                                        ? { ...item, name: nextName }
+                                        : item,
+                                    ),
+                                  );
+                                  clearServerError(nameFieldKey);
+                                  if (pos !== null && nextName.length === el.value.length) {
+                                    requestAnimationFrame(() => {
+                                      if (document.activeElement === el) {
+                                        el.setSelectionRange(pos, pos);
+                                      }
+                                    });
                                   }
-                                });
-                              }
-                            }}
-                            onBlur={() => markTouched(nameTouchedKey)}
-                          />
+                                }}
+                                onBlur={() => markTouched(nameTouchedKey)}
+                              />
 
-                          <button
-                            type="button"
-                            className="icon-btn-round"
-                            aria-label="Remove sub-project"
-                            disabled={subProjects.length <= 1}
-                            onClick={() => handleRemoveRow(row.key)}
-                          >
-                            <Minus size={14} />
-                          </button>
-                        </div>
+                              <button
+                                type="button"
+                                className="icon-btn-round"
+                                aria-label="Remove sub-project"
+                                onClick={() => handleRemoveRow(row.key)}
+                              >
+                                <Minus size={14} />
+                              </button>
+                            </div>
 
-                        {(rowIdErr || rowNameErr) && (
-                          <div className="subproject-row-errors">
-                            {rowIdErr && (
-                              <span className="field-error">{rowIdErr}</span>
-                            )}
-                            {rowNameErr && (
-                              <span className="field-error">{rowNameErr}</span>
+                            {(rowIdErr || rowNameErr) && (
+                              <div className="subproject-row-errors">
+                                {rowIdErr && (
+                                  <span className="field-error">{rowIdErr}</span>
+                                )}
+                                {rowNameErr && (
+                                  <span className="field-error">{rowNameErr}</span>
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
 
                 <button
                   type="button"

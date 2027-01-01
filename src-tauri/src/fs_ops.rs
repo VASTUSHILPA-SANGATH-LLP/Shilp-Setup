@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::template::{
-    collect_leaf_relative_paths, collect_relative_paths, folders_per_subproject, load_template,
-    TemplateNode,
+    collect_leaf_relative_paths, collect_relative_paths, count_template_nodes,
+    folders_per_subproject, load_template, TemplateNode,
 };
 use crate::validation::{
     format_folder_words, format_project_folder_name, format_subproject_folder_name, normalize_nfc,
@@ -80,40 +80,43 @@ pub fn build_preview_with_template(input: &CreateProjectInput, template: &[Templ
         clean_abv
     };
 
-    let mut sub_nodes = Vec::with_capacity(input.sub_projects.len());
-    for sp in &input.sub_projects {
-        let clean_sub_id = sanitize_spaces(&sp.sub_id)
-            .unwrap_or_else(|_| normalize_nfc(sp.sub_id.trim()));
-        let formatted_sub_name = format_folder_words(&sp.name);
+    let (children, total_folders) = if input.sub_projects.is_empty() {
+        (template_to_preview(template), count_template_nodes(template))
+    } else {
+        let mut sub_nodes = Vec::with_capacity(input.sub_projects.len());
+        for sp in &input.sub_projects {
+            let clean_sub_id = sanitize_spaces(&sp.sub_id)
+                .unwrap_or_else(|_| normalize_nfc(sp.sub_id.trim()));
+            let formatted_sub_name = format_folder_words(&sp.name);
 
-        let sub_id_missing = clean_sub_id.is_empty();
-        let sub_name_missing = formatted_sub_name.is_empty();
+            let sub_id_missing = clean_sub_id.is_empty();
+            let sub_name_missing = formatted_sub_name.is_empty();
 
-        let sub_id_part = if sub_id_missing {
-            "SubID".to_string()
-        } else {
-            clean_sub_id
-        };
-        let sub_name_part = if sub_name_missing {
-            "Sub_Name".to_string()
-        } else {
-            formatted_sub_name
-        };
+            let sub_id_part = if sub_id_missing {
+                "SubID".to_string()
+            } else {
+                clean_sub_id
+            };
+            let sub_name_part = if sub_name_missing {
+                "Sub_Name".to_string()
+            } else {
+                formatted_sub_name
+            };
 
-        sub_nodes.push(PreviewNode {
-            name: format_subproject_folder_name(&sub_id_part, &sub_name_part),
-            is_placeholder: sub_id_missing || sub_name_missing,
-            children: template_to_preview(template),
-        });
-    }
-
-    let total_folders = input.sub_projects.len() * per_sub;
+            sub_nodes.push(PreviewNode {
+                name: format_subproject_folder_name(&sub_id_part, &sub_name_part),
+                is_placeholder: sub_id_missing || sub_name_missing,
+                children: template_to_preview(template),
+            });
+        }
+        (sub_nodes, input.sub_projects.len() * per_sub)
+    };
 
     PreviewTree {
         root: PreviewNode {
             name: format_project_folder_name(&id_part, &abv_part),
             is_placeholder: id_missing || abv_missing,
-            children: sub_nodes,
+            children,
         },
         total_folders,
     }
@@ -193,27 +196,42 @@ pub fn create_and_verify_subprojects_with_template(
         path: Some(project_dir.display().to_string()),
     })?;
 
-    let leaf_rel_paths = collect_leaf_relative_paths(&template);
-    let mut all_expected: Vec<PathBuf> = Vec::with_capacity(
-        subproject_folders.len() * folders_per_subproject(&template),
-    );
+    let leaf_rel_paths = collect_leaf_relative_paths(template);
+    let mut all_expected: Vec<PathBuf> = if subproject_folders.is_empty() {
+        Vec::with_capacity(folders_per_subproject(template))
+    } else {
+        Vec::with_capacity(subproject_folders.len() * folders_per_subproject(template))
+    };
 
-    for sub_folder in subproject_folders {
-        let sub_dir = project_dir.join(sub_folder);
-        fs::create_dir_all(&sub_dir).map_err(|err| FsOpError {
-            message: format!("Couldn't create sub-project folder: {err}"),
-            path: Some(sub_dir.display().to_string()),
-        })?;
-
+    if subproject_folders.is_empty() {
         for rel in &leaf_rel_paths {
-            let full = sub_dir.join(rel);
+            let full = project_dir.join(rel);
             fs::create_dir_all(&full).map_err(|err| FsOpError {
                 message: format!("Couldn't create folder: {err}"),
                 path: Some(full.display().to_string()),
             })?;
         }
+        for rel in collect_relative_paths(template) {
+            all_expected.push(project_dir.join(rel));
+        }
+    } else {
+        for sub_folder in subproject_folders {
+            let sub_dir = project_dir.join(sub_folder);
+            fs::create_dir_all(&sub_dir).map_err(|err| FsOpError {
+                message: format!("Couldn't create sub-project folder: {err}"),
+                path: Some(sub_dir.display().to_string()),
+            })?;
 
-        all_expected.extend(subproject_expected_paths(&sub_dir, &template));
+            for rel in &leaf_rel_paths {
+                let full = sub_dir.join(rel);
+                fs::create_dir_all(&full).map_err(|err| FsOpError {
+                    message: format!("Couldn't create folder: {err}"),
+                    path: Some(full.display().to_string()),
+                })?;
+            }
+
+            all_expected.extend(subproject_expected_paths(&sub_dir, template));
+        }
     }
 
     // Verify project root and every expected sub-project / template folder on disk.
@@ -314,6 +332,42 @@ fn count_extra_dirs(dir: &Path, prefix: &Path, expected_rel: &HashSet<String>) -
         extra += count_extra_dirs(&child_path, &rel, expected_rel);
     }
     extra
+}
+
+pub fn check_flat_project_status(
+    project_dir: &Path,
+    template: &[TemplateNode],
+) -> SubprojectDiskCounts {
+    let rel_paths = collect_relative_paths(template);
+    let expected = rel_paths.len();
+
+    let proj_exists = fs::metadata(project_dir).map(|m| m.is_dir()).unwrap_or(false);
+    if !proj_exists {
+        return SubprojectDiskCounts {
+            expected,
+            existing: 0,
+            extra: 0,
+            missing: true,
+        };
+    }
+
+    let existing = rel_paths
+        .iter()
+        .filter(|rel| fs::metadata(project_dir.join(rel)).map(|m| m.is_dir()).unwrap_or(false))
+        .count();
+
+    let expected_rel: HashSet<String> = rel_paths
+        .into_iter()
+        .map(|rel| rel_path_key(&rel))
+        .collect();
+    let extra = count_extra_dirs(project_dir, Path::new(""), &expected_rel);
+
+    SubprojectDiskCounts {
+        expected,
+        existing,
+        extra,
+        missing: false,
+    }
 }
 
 pub fn check_subproject_status(

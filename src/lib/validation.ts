@@ -77,8 +77,11 @@ export function validateAbv(raw: string): string | null {
   if (error) return error;
   if (value.length === 0) return "Enter an abbreviation.";
   const upper = value.toUpperCase();
-  if (!/^[A-Z0-9]+$/.test(upper)) {
-    return "Use letters and digits only.";
+  if (upper.startsWith(".") || upper.endsWith(".")) {
+    return "Cannot start or end with a dot.";
+  }
+  if (!/^[A-Z0-9._-]+$/.test(upper)) {
+    return "Use letters, digits, -, _, or . only.";
   }
   if (upper.length < 2 || upper.length > 8) {
     return "Use 2 to 8 characters.";

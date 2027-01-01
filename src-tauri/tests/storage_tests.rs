@@ -6,6 +6,7 @@ use shilp_setup_lib::storage::{
     load_registry, project_status_in_dir, registry_path, remove_project_in_dir,
     rename_project_in_dir, save_profile_to_dir, sync_projects_in_dir,
 };
+use shilp_setup_lib::template::{folders_per_subproject, load_template};
 use shilp_setup_lib::validation::{CreateProjectInput, SubProjectInput};
 
 #[test]
@@ -45,7 +46,8 @@ fn profile_and_registry_persistence_and_bak_recovery() {
         },
     )
     .expect("create project 1");
-    assert_eq!(p1.counts.verified, 71);
+    let per_sub = folders_per_subproject(&load_template().expect("template"));
+    assert_eq!(p1.counts.verified, per_sub);
 
     // Create second project so registry.json.bak is populated with [p1]
     let p2 = create_project_in_dir(
@@ -61,7 +63,7 @@ fn profile_and_registry_persistence_and_bak_recovery() {
         },
     )
     .expect("create project 2");
-    assert_eq!(p2.counts.verified, 71);
+    assert_eq!(p2.counts.verified, per_sub);
 
     let reg_file = registry_path(data_dir.path());
     let bak_file = reg_file.with_file_name("registry.json.bak");
@@ -138,7 +140,8 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
         },
     )
     .expect("create clean project");
-    assert_eq!(created.counts.verified, 71);
+    let per_sub = folders_per_subproject(&load_template().expect("template"));
+    assert_eq!(created.counts.verified, per_sub);
 
     // Add second sub-project later
     let added = add_subproject_in_dir(
@@ -148,12 +151,12 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
         "tower b",
     )
     .expect("add subproject");
-    assert_eq!(added.counts.verified, 71);
+    assert_eq!(added.counts.verified, per_sub);
     assert_eq!(added.project.sub_projects.len(), 2);
 
     let status = project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
-    assert_eq!(status.total_expected, 142);
-    assert_eq!(status.total_existing, 142);
+    assert_eq!(status.total_expected, 2 * per_sub);
+    assert_eq!(status.total_existing, 2 * per_sub);
 
     // Delete one leaf folder externally -> status reflects missing folder
     let scan_dir = workspace
@@ -167,8 +170,8 @@ fn add_subproject_status_adopt_existing_and_remove_without_touching_disk() {
     fs::remove_dir(&scan_dir).expect("remove one leaf for status check");
     let status_after_delete =
         project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
-    assert_eq!(status_after_delete.total_expected, 142);
-    assert_eq!(status_after_delete.total_existing, 141);
+    assert_eq!(status_after_delete.total_expected, 2 * per_sub);
+    assert_eq!(status_after_delete.total_existing, 2 * per_sub - 1);
 
     // remove_project removes from registry only and leaves all disk folders and files untouched
     let remaining =
@@ -282,9 +285,10 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
     assert_eq!(disc_sub.name, "Tower D");
     assert_eq!(disc_sub.origin, "disk");
 
+    let per_sub = folders_per_subproject(&load_template().expect("template"));
     let status_extra = project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status");
     assert_eq!(status_extra.total_extra, 3);
-    assert_eq!(status_extra.sub_projects[0].existing, 71);
+    assert_eq!(status_extra.sub_projects[0].existing, per_sub);
     assert_eq!(status_extra.sub_projects[0].extra, 3);
 
     // 4. Delete template folder & repair cleanly without disturbing extra folders
@@ -292,10 +296,10 @@ fn disk_sync_discover_extra_missing_rename_and_root_guard() {
     fs::remove_dir(&scan_dir).expect("delete template leaf");
     let status_missing_leaf =
         project_status_in_dir(data_dir.path(), &created.project.uuid).expect("status missing leaf");
-    assert_eq!(status_missing_leaf.sub_projects[0].existing, 70);
+    assert_eq!(status_missing_leaf.sub_projects[0].existing, per_sub - 1);
     let repaired = create_missing_folders_in_dir(data_dir.path(), &created.project.uuid)
         .expect("repair missing folders");
-    assert_eq!(repaired.sub_projects[0].existing, 71);
+    assert_eq!(repaired.sub_projects[0].existing, per_sub);
     assert!(sub_101_dir.join("Extra_One").is_dir());
 
     // 5. Folder rename detection: 2041_MRH -> 2041_MRX keeps saved name & createdAt

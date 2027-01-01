@@ -38,8 +38,8 @@ fn computed_folder_count_per_subproject() {
     let template_nodes = count_template_nodes(&template);
     let per_sub = folders_per_subproject(&template);
 
-    assert_eq!(template_nodes, 70);
-    assert_eq!(per_sub, 71);
+    assert_eq!(template_nodes, 97);
+    assert_eq!(per_sub, 98);
 }
 
 #[test]
@@ -130,7 +130,12 @@ fn invalid_characters_and_bounds_rejected() {
 
     assert!(validate_abv("A").is_err());
     assert!(validate_abv("ABCDEFGHI").is_err());
-    assert!(validate_abv("AB-1").is_err());
+    assert!(validate_abv("AB!1").is_err());
+    assert!(validate_abv(".AB").is_err());
+    assert!(validate_abv("AB.").is_err());
+    assert_eq!(validate_abv("ab-1").unwrap(), "AB-1");
+    assert_eq!(validate_abv("ab_1").unwrap(), "AB_1");
+    assert_eq!(validate_abv("a.b").unwrap(), "A.B");
 
     let bad_input = CreateProjectInput {
         project_id: "bad id!".to_string(),
@@ -185,10 +190,11 @@ fn creating_twice_is_idempotent_and_preserves_files() {
         b"do-not-overwrite"
     );
 
+    let per_sub = folders_per_subproject(&template);
     let counts =
         check_subproject_status(&projects_root.join("2041_MRH"), "101_Tower_A", &template);
-    assert_eq!(counts.expected, 71);
-    assert_eq!(counts.existing, 71);
+    assert_eq!(counts.expected, per_sub);
+    assert_eq!(counts.existing, per_sub);
     assert_eq!(counts.extra, 0);
     assert!(!counts.missing);
 }

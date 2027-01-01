@@ -186,21 +186,25 @@ html[data-platform="macos"] .main-drag-strip {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   padding: 40px;
+  overflow-y: auto;
   background-color: var(--bg-first-launch);
+}
+
+html[data-platform="macos"] .centered-screen {
+  padding-top: 44px;
 }
 
 .card {
   position: relative;
   z-index: 2;
+  margin: auto 0;
   width: 400px;
   max-width: 100%;
   background-color: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius-dialog);
-  padding: 32px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+  padding: 28px;
 }
 
 .card .text-input {
@@ -1996,10 +2000,189 @@ html[data-platform="macos"] .sidebar-drag-space {
 }
 
 /* ══ Named Folder, Loose Sync, Editable Tree & Template Modal ════ */
+.setup-card {
+  width: 420px;
+}
+
+.setup-card .first-launch-header {
+  margin-bottom: 18px;
+}
+
+.setup-card .first-launch-icon {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 12px;
+}
+
+.setup-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  margin-bottom: 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.setup-back-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.setup-step-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.setup-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setup-choice-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-control);
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease;
+}
+
+.setup-choice-row:hover {
+  border-color: var(--accent);
+  background-color: var(--btn-secondary-hover);
+}
+
+.setup-choice-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.setup-choice-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.setup-choice-icon.is-accent {
+  background-color: var(--accent-tint);
+  border-color: transparent;
+  color: var(--text-accent);
+}
+
+.setup-choice-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.setup-choice-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text);
+}
+
+.setup-choice-desc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.setup-choice-chevron {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.setup-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.setup-preview-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
 .first-launch-mode-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 2px;
+  padding: 3px;
+  background-color: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast) ease,
+    color var(--transition-fast) ease,
+    border-color var(--transition-fast) ease;
+}
+
+.mode-tab:hover:not(.is-active) {
+  color: var(--text);
+}
+
+.mode-tab.is-active {
+  background-color: var(--bg);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.mode-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field-hint {
+  margin: 2px 0 6px 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
 }
 
 .sidebar-header-actions {
