@@ -1,6 +1,6 @@
 [package]
 name = "shilp-setup"
-version = "0.3.3"
+version = "0.3.4"
 description = "Studio project folder generator and two-way filesystem organizer for Vastushilpa Sangath"
 authors = ["Jalpan Vyas"]
 edition = "2024"
@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }

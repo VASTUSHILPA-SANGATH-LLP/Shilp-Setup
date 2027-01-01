@@ -49,7 +49,7 @@ jobs:
 
       - name: Run Rust unit tests
         working-directory: src-tauri
-        run: cargo test --locked ${{ matrix.platform == 'macos-latest' && '--features tauri/macos-private-api' || '' }}
+        run: cargo test --locked
 
       - name: Build and publish release
         uses: tauri-apps/tauri-action@v0
